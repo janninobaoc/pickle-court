@@ -93,26 +93,7 @@ export default function CourtListing({ courts }: { courts: Court[] }) {
             </div>
           </fieldset>
 
-          <div>
-            <label htmlFor="court-availability" className="text-sm font-semibold text-foreground">Availability</label>
-            <div className="relative mt-2">
-              <select
-                id="court-availability"
-                value={availability}
-                onChange={(event) => setAvailability(event.target.value as AvailabilityFilter)}
-                className={controlStyles}
-              >
-                <option value="All">All availability</option>
-                <option value="Available">Available</option>
-                <option value="Unavailable">Unavailable</option>
-              </select>
-              <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" className="pointer-events-none absolute right-3 top-1/2 size-4 -translate-y-1/2 text-muted">
-                <path d="m7 10 5 5 5-5" />
-              </svg>
-            </div>
-          </div>
-
-          <div>
+          <div className="md:col-start-3 md:justify-self-end md:w-full">
             <label htmlFor="court-price-sort" className="text-sm font-semibold text-foreground">Sort by price</label>
             <div className="relative mt-2">
               <select

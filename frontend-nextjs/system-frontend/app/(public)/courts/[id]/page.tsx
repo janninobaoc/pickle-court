@@ -92,9 +92,9 @@ export default async function CourtDetailsPage({ params }: CourtDetailsPageProps
                   <dd className="mt-1 font-semibold text-[#164A41]">{court.location}</dd>
                 </div>}
               </dl>
-              <p className="mt-5 rounded-xl border border-[#C5F277]/70 bg-[#F5F9ED] px-4 py-3 text-sm leading-6 text-[#355B4B]">
+              {/* <p className="mt-5 rounded-xl border border-[#C5F277]/70 bg-[#F5F9ED] px-4 py-3 text-sm leading-6 text-[#355B4B]">
                 Court status indicates whether this venue accepts bookings. Check available times when booking.
-              </p>
+              </p> */}
             </section>
 
             <section aria-labelledby="amenities-title" className="rounded-2xl border border-[#E1E8E2] bg-white p-5 shadow-[0_8px_24px_rgba(31,41,55,0.04)] sm:rounded-3xl sm:p-7">

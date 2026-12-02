@@ -16,6 +16,7 @@ export default async function CourtsPage() {
   try {
     const apiCourts = await getCourts();
     courts = apiCourts.map(mapApiCourt);
+    // courts = apiCourts.map(mapApiCourt).filter((court) => court.available);
   } catch (err) {
     console.error("Failed to fetch courts:", err);
     error = "Unable to load courts. Please try again later.";

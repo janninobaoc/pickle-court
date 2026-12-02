@@ -11,6 +11,11 @@ class CourtService
         return Court::all();
     }
 
+    public function getAvailableCourts()
+    {
+        return Court::where('status', 'available')->get();
+    }
+
     public function getCourtById(int $id)
     {
         return Court::findOrFail($id);

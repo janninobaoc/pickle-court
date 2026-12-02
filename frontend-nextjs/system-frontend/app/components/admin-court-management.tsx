@@ -371,9 +371,6 @@ export default function AdminCourtManagement() {
 
   return (
     <div className="space-y-6">
-      <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm font-medium leading-6 text-amber-900" role="note">
-        New courts and edits are saved to the shared court listings. Delete is currently unavailable.
-      </div>
 
       {successMessage && (
         <p role="status" aria-live="polite" className="rounded-xl border border-primary/20 bg-[#f1f7e9] px-4 py-3 text-sm font-medium text-primary">
@@ -497,7 +494,7 @@ export default function AdminCourtManagement() {
                       <div className="flex justify-end gap-1">
                         <Link href={`/courts/${court.id}`} className="inline-flex min-h-9 items-center rounded-lg px-2.5 text-xs font-semibold text-primary hover:bg-primary/5 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-primary">View</Link>
                         <button type="button" disabled={editorOpen || isSavingCourt || isRefreshingCreatedCourts} onClick={() => openEditForm(court)} className="min-h-9 rounded-lg px-2.5 text-xs font-semibold text-foreground hover:bg-gray-100 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-primary disabled:cursor-not-allowed disabled:opacity-50">Edit</button>
-                        <button type="button" disabled title="Court deletion is not available yet." className="min-h-9 cursor-not-allowed rounded-lg px-2.5 text-xs font-semibold text-gray-400">Delete</button>
+                        {/* <button type="button" disabled title="Court deletion is not available yet." className="min-h-9 cursor-not-allowed rounded-lg px-2.5 text-xs font-semibold text-gray-400">Delete</button> */}
                       </div>
                     </td>
                   </tr>

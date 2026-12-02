@@ -28,6 +28,24 @@ class CourtController extends Controller
     public function index(Request $request)
     {
         try {
+            $courts = $this->courtService->getAvailableCourts();
+
+            return response()->json(
+                $courts,
+                Response::HTTP_OK
+            );
+        } catch (\Throwable $e) {
+            report($e);
+
+            return response()->json([
+                'message' => 'An unexpected error occurred.'
+            ], 500);
+        }
+    }
+
+    public function adminIndex(Request $request)
+    {
+        try {
             $courts = $this->courtService->getAllCourts();
 
             return response()->json(
@@ -42,6 +60,7 @@ class CourtController extends Controller
             ], 500);
         }
     }
+
     public function show(int $id)
     {
         try {
@@ -51,7 +70,6 @@ class CourtController extends Controller
             return response()->json([
                 'message' => 'Court not found.'
             ], 404);
-
         } catch (\Throwable $e) {
             report($e);
 
@@ -134,13 +152,12 @@ class CourtController extends Controller
             $this->courtService->deleteCourt($court);
 
             return response()->json([
-                'message' => 'Court deleted succesfully'
+                'message' => 'Court deleted successfully'
             ]);
         } catch (ModelNotFoundException $e) {
             return response()->json([
                 'message' => 'Court not found.'
             ], 404);
-
         } catch (\Throwable $e) {
             report($e);
 
