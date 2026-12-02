@@ -1,5 +1,6 @@
 import { getManilaDateString } from "./booking-utils";
 import { getAuthToken } from "./auth-token";
+import { getApiBaseUrl } from "./api-config";
 
 export type CourtAvailabilityReason =
     | "court_unavailable"
@@ -28,15 +29,6 @@ export interface CourtAvailability {
     slot_duration_minutes: number;
     reason: CourtAvailabilityReason | null;
     slots: CourtAvailabilitySlot[];
-}
-
-function getApiBaseUrl(): string {
-    const configuredBaseUrl =
-        process.env.NEXT_PUBLIC_API_BASE_URL ||
-        process.env.NEXT_PUBLIC_API_URL ||
-        "http://localhost:8000/api";
-    const normalizedBaseUrl = configuredBaseUrl.replace(/\/+$/, "");
-    return `${normalizedBaseUrl.replace(/(?:\/api)+$/i, "")}/api`;
 }
 
 export class CourtAvailabilityApiError extends Error {

@@ -1,15 +1,5 @@
 import { ApiCourt } from "../types/court";
-
-function getApiBaseUrl(): string {
-    const baseUrl = process.env.NEXT_PUBLIC_API_BASE_URL;
-
-    if (!baseUrl) {
-        throw new Error("API base URL is not defined in environment variables.");
-    }
-
-    const normalizedBaseUrl = baseUrl.replace(/\/+$/, "");
-    return `${normalizedBaseUrl.replace(/(?:\/api)+$/i, "")}/api`;
-}
+import { getApiBaseUrl } from "./api-config";
 
 export async function getCourts(): Promise<ApiCourt[]> {
     const response = await fetch(`${getApiBaseUrl()}/courts`, {

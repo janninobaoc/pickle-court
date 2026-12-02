@@ -3,16 +3,7 @@ import {
     getAuthToken,
     setAuthToken,
 } from "./auth-token";
-
-function getApiBaseUrl(): string {
-    const configuredBaseUrl = (
-        process.env.NEXT_PUBLIC_API_BASE_URL ??
-        process.env.NEXT_PUBLIC_API_URL ??
-        "http://localhost:8000"
-    ).replace(/\/+$/, "");
-
-    return `${configuredBaseUrl.replace(/(?:\/api)+$/i, "")}/api`;
-}
+import { getApiBaseUrl } from "./api-config";
 
 export interface AuthUser {
     id: number;

@@ -1,13 +1,5 @@
 import { getAuthToken } from "./auth-token";
-
-function getApiBaseUrl(): string {
-    const configuredBaseUrl =
-        process.env.NEXT_PUBLIC_API_BASE_URL ||
-        process.env.NEXT_PUBLIC_API_URL ||
-        "http://localhost:8000/api";
-    const normalizedBaseUrl = configuredBaseUrl.replace(/\/+$/, "");
-    return `${normalizedBaseUrl.replace(/(?:\/api)+$/i, "")}/api`;
-}
+import { getApiBaseUrl } from "./api-config";
 
 function authenticatedRequest(path: string, init: RequestInit): Promise<Response> {
     const endpoint = path.startsWith("/") ? path : `/${path}`;

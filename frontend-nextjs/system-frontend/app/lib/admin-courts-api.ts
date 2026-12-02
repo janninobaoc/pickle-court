@@ -7,6 +7,7 @@ import type {
 } from "../types/court";
 import { type ValidationErrors } from "./auth-api";
 import { getAuthToken } from "./auth-token";
+import { getApiBaseUrl } from "./api-config";
 
 export class AdminCourtsApiError extends Error {
     constructor(
@@ -21,17 +22,6 @@ export class AdminCourtsApiError extends Error {
 
 export interface DeleteAdminCourtResponse {
     message: string;
-}
-
-function getApiBaseUrl(): string {
-    const configuredBaseUrl = process.env.NEXT_PUBLIC_API_BASE_URL;
-
-    if (!configuredBaseUrl) {
-        throw new Error("API base URL is not defined in environment variables.");
-    }
-
-    const normalizedBaseUrl = configuredBaseUrl.replace(/\/+$/, "");
-    return `${normalizedBaseUrl.replace(/(?:\/api)+$/i, "")}/api`;
 }
 
 function apiEndpoint(path: string): string {

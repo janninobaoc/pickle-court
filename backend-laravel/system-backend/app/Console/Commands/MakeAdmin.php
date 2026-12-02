@@ -14,6 +14,11 @@ class MakeAdmin extends Command
     /**
      * Execute the console command.
      */
+
+    /**
+     * artisan comand to promote a user to admin role
+     * php artisan user:make-admin {email}
+     */
     public function handle(): int
     {
         // 1. Get the email argument
