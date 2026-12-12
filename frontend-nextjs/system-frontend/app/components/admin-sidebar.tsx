@@ -2,20 +2,21 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
+import { useAuth } from "@/contexts/auth-context";
 import { useLogout } from "@/app/hooks/use-logout";
 
 const adminLinks = [
   { label: "Overview", href: "/admin", icon: "overview" },
-  { label: "Courts", href: "/admin/courts", icon: "courts" },
   { label: "Bookings", href: "/admin/bookings", icon: "bookings" },
+  { label: "Courts", href: "/admin/courts", icon: "courts" },
   { label: "Customers", href: "/admin/customers", icon: "customers" },
 ] as const;
 
 function SidebarIcon({ icon }: { icon: (typeof adminLinks)[number]["icon"] }) {
   const iconPaths = {
     overview: <><rect x="3" y="3" width="7" height="7" rx="1" /><rect x="14" y="3" width="7" height="7" rx="1" /><rect x="3" y="14" width="7" height="7" rx="1" /><rect x="14" y="14" width="7" height="7" rx="1" /></>,
-    courts: <><rect x="3" y="4" width="18" height="16" rx="1" /><path d="M12 4v16M3 12h18" /></>,
     bookings: <><rect x="4" y="5" width="16" height="16" rx="2" /><path d="M8 3v4M16 3v4M4 10h16M8 14h3M8 17h6" /></>,
+    courts: <><rect x="3" y="4" width="18" height="16" rx="1" /><path d="M12 4v16M3 12h18" /></>,
     customers: <><circle cx="9" cy="8" r="3" /><path d="M3.5 20v-1.5A4.5 4.5 0 0 1 8 14h2a4.5 4.5 0 0 1 4.5 4.5V20M16 5.5a3 3 0 0 1 0 5.8M17 14h.5a4 4 0 0 1 4 4v2" /></>,
   };
 
@@ -30,14 +31,30 @@ type AdminSidebarProps = { mobileOpen: boolean; onNavigate: () => void };
 
 export default function AdminSidebar({ mobileOpen, onNavigate }: AdminSidebarProps) {
   const pathname = usePathname();
-  const { isLoggingOut, handleLogout } = useLogout();
+  const { user } = useAuth();
+  // const { isLoggingOut, handleLogout } = useLogout();
+  const displayName = user?.name?.trim() || "Court Admin";
+  const displayRole = user?.role
+    ? user.role === "admin"
+      ? "Administrator"
+      : user.role.charAt(0).toUpperCase() + user.role.slice(1)
+    : "Administrator";
 
-  async function handleAdminLogout() {
-    const success = await handleLogout();
+  // async function handleAdminLogout() {
+  //   const success = await handleLogout();
 
-    if (success) {
-      onNavigate?.();
-    }
+  //   if (success) {
+  //     onNavigate?.();
+  //   }
+  // }
+
+  function getAdminInitials(name: string | undefined) {
+    const parts = name?.trim().split(/\s+/).filter(Boolean) ?? [];
+
+    if (parts.length === 0) return "A";
+    if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+
+    return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
   }
 
   return (
@@ -80,8 +97,8 @@ export default function AdminSidebar({ mobileOpen, onNavigate }: AdminSidebarPro
             );
           })}
         </nav>
-        <div className="mt-auto space-y-3">
-          <button
+        <div className="mt-auto">
+          {/* <button
             type="button"
             onClick={handleAdminLogout}
             disabled={isLoggingOut}
@@ -89,8 +106,18 @@ export default function AdminSidebar({ mobileOpen, onNavigate }: AdminSidebarPro
             className="flex min-h-11 w-full items-center rounded-xl px-4 py-3 text-left text-sm font-semibold text-white transition-colors hover:bg-white/10 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white disabled:cursor-not-allowed disabled:opacity-60"
           >
             {isLoggingOut ? "Logging out..." : "Logout"}
-          </button>
-          <p className="border-t border-white/10 px-6 py-5 text-xs leading-5 text-white/60">Administrator workspace</p>
+          </button> */}
+          <div className="mx-4 border-t border-white/15 px-1 pb-5 pt-5">
+            <div className="flex items-center gap-3">
+              <span aria-hidden="true" className="grid size-10 shrink-0 cursor-pointer place-items-center rounded-full bg-[#e6f0e9] text-xs font-semibold text-primary transition-colors hover:bg-[#dcebe1] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary" >
+                {getAdminInitials(user?.name)}
+              </span>
+              <div className="min-w-0">
+                <p className="truncate text-base font-semibold leading-5 text-white">{displayName}</p>
+                <p className="mt-0.5 truncate text-sm leading-5 text-white/65">{displayRole}</p>
+              </div>
+            </div>
+          </div>
         </div>
       </aside>
     </>

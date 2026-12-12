@@ -79,9 +79,6 @@ function mapEditorChangesToPayload(changes: CourtChanges): CreateAdminCourtPaylo
   };
 }
 
-const filterStyles =
-  "mt-1.5 min-h-11 w-full rounded-xl border border-border bg-white px-3.5 text-sm text-foreground outline-none transition hover:border-primary/30 focus-visible:border-primary focus-visible:ring-2 focus-visible:ring-primary/20";
-
 export default function AdminCourtManagement() {
   const [localCourts, setLocalCourts] = useState<Court[]>([]);
   const [isLoading, setIsLoading] = useState(true);
@@ -100,6 +97,8 @@ export default function AdminCourtManagement() {
   const [submissionError, setSubmissionError] = useState<string | null>(null);
   const [submissionFieldErrors, setSubmissionFieldErrors] = useState<CourtEditorFieldErrors>({});
   const [refreshCreatedCourtsError, setRefreshCreatedCourtsError] = useState<string | null>(null);
+  const [openActionsCourtId, setOpenActionsCourtId] = useState<string | null>(null);
+  const actionsMenuRef = useRef<HTMLDivElement | null>(null);
   const createInFlightRef = useRef(false);
   const updateInFlightRef = useRef(false);
   const refreshInFlightRef = useRef(false);
@@ -151,6 +150,28 @@ export default function AdminCourtManagement() {
       cancelled = true;
     };
   }, [retryCount, refreshUser]);
+
+  useEffect(() => {
+    if (!openActionsCourtId) return;
+
+    function handlePointerDown(event: PointerEvent) {
+      if (!actionsMenuRef.current?.contains(event.target as Node)) {
+        setOpenActionsCourtId(null);
+      }
+    }
+
+    function handleKeyDown(event: KeyboardEvent) {
+      if (event.key === "Escape") setOpenActionsCourtId(null);
+    }
+
+    document.addEventListener("pointerdown", handlePointerDown);
+    document.addEventListener("keydown", handleKeyDown);
+
+    return () => {
+      document.removeEventListener("pointerdown", handlePointerDown);
+      document.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [openActionsCourtId]);
 
   const filteredCourts = useMemo(() => {
     const query = search.trim().toLocaleLowerCase();
@@ -346,31 +367,24 @@ export default function AdminCourtManagement() {
     setAvailabilityFilter("All");
   }
 
-  if (isLoading) {
-    return <p>Loading courts...</p>;
-  }
-
-  if (error) {
-    return (
-      <div role="alert">
-        <p>{error}</p>
-
-        <button
-          type="button"
-          onClick={() => {
-            setIsLoading(true);
-            setError(null);
-            setRetryCount((count) => count + 1);
-          }}
-        >
-          Retry
-        </button>
-      </div>
-    );
-  }
-
   return (
-    <div className="space-y-6">
+    <div className="min-w-0 space-y-5">
+      <header className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
+        <div className="min-w-0">
+          <h1 className="text-2xl font-bold tracking-tight text-foreground sm:text-3xl">Court Management</h1>
+          <p className="mt-1.5 max-w-2xl text-sm leading-6 text-muted">
+            Manage your court inventory, availability, and hourly rates.
+          </p>
+        </div>
+        <Button
+          type="button"
+          disabled={isLoading || Boolean(error) || editorOpen || isSavingCourt || isRefreshingCreatedCourts || creationOutcome !== "idle"}
+          onClick={openAddForm}
+          className="min-h-10 shrink-0 rounded-full px-5 before:mr-2 before:content-['+']"
+        >
+          Add Court
+        </Button>
+      </header>
 
       {successMessage && (
         <p role="status" aria-live="polite" className="rounded-xl border border-primary/20 bg-[#f1f7e9] px-4 py-3 text-sm font-medium text-primary">
@@ -399,117 +413,197 @@ export default function AdminCourtManagement() {
         </div>
       )}
 
-      <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
-        <div className="min-w-0 flex-1">
-          <label htmlFor="admin-court-search" className="text-sm font-semibold text-foreground">Search courts</label>
-          <input
-            id="admin-court-search"
-            type="search"
-            value={search}
-            onChange={(event) => setSearch(event.target.value)}
-            placeholder="Court name or location"
-            className={`${filterStyles} sm:max-w-md`}
-          />
-        </div>
-        <Button
-          type="button"
-          disabled={editorOpen || isSavingCourt || isRefreshingCreatedCourts || creationOutcome !== "idle"}
-          onClick={openAddForm}
-          className="shrink-0"
-        >
-          Add Court
-        </Button>
-      </div>
+      {isLoading ? (
+        <section aria-label="Loading courts" className="overflow-hidden rounded-xl border border-border bg-white p-3 sm:p-4">
+          <p className="sr-only">Loading courts...</p>
+          <div className="mb-3 h-9 animate-pulse rounded-lg bg-[#f0f4f1]" />
+          <div className="space-y-1">
+            {Array.from({ length: 5 }, (_, index) => (
+              <div key={index} className="grid min-h-14 grid-cols-3 items-center gap-3 border-b border-border px-2 sm:grid-cols-6">
+                <span className="h-3 animate-pulse rounded bg-[#eef2ee]" />
+                <span className="hidden h-3 animate-pulse rounded bg-[#eef2ee] sm:block" />
+                <span className="h-3 animate-pulse rounded bg-[#eef2ee]" />
+                <span className="hidden h-3 animate-pulse rounded bg-[#eef2ee] sm:block" />
+                <span className="h-3 animate-pulse rounded bg-[#eef2ee]" />
+                <span className="hidden h-3 animate-pulse rounded bg-[#eef2ee] sm:block" />
+              </div>
+            ))}
+          </div>
+        </section>
+      ) : error ? (
+        <section role="alert" className="flex flex-col gap-3 rounded-xl border border-red-200 bg-white p-5 sm:flex-row sm:items-center sm:justify-between">
+          <p className="text-sm text-red-800">{error}</p>
+          <button
+            type="button"
+            onClick={() => {
+              setIsLoading(true);
+              setError(null);
+              setRetryCount((count) => count + 1);
+            }}
+            className="min-h-10 rounded-full border border-border px-4 text-sm font-semibold text-primary hover:bg-[#f0f4f1] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+          >
+            Retry
+          </button>
+        </section>
+      ) : (
+        <>
+          <section aria-label="Court filters" className="grid gap-3 rounded-xl border border-border bg-white p-3 sm:grid-cols-2 sm:p-4 xl:grid-cols-[minmax(0,1fr)_10rem_10rem]">
+            <div className="relative min-w-0 sm:col-span-2 xl:col-span-1">
+              <label htmlFor="admin-court-search" className="sr-only">Search courts</label>
+              <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted">
+                <circle cx="10.8" cy="10.8" r="6.3" stroke="currentColor" strokeWidth="1.6" />
+                <path d="m15.5 15.5 4 4" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
+              </svg>
+              <input
+                id="admin-court-search"
+                type="search"
+                value={search}
+                onChange={(event) => setSearch(event.target.value)}
+                placeholder="Search courts..."
+                className="min-h-10 w-full rounded-lg border border-border bg-white py-2 pl-10 pr-3 text-sm text-foreground outline-none placeholder:text-muted/70 transition focus-visible:border-primary focus-visible:ring-2 focus-visible:ring-primary/15"
+              />
+            </div>
+            <div>
+              <label htmlFor="admin-court-type" className="sr-only">Court type</label>
+              <select id="admin-court-type" value={typeFilter} onChange={(event) => setTypeFilter(event.target.value as CourtTypeFilter)} className="min-h-10 w-full rounded-lg border border-border bg-[#f8faf7] px-3 text-sm text-foreground outline-none focus-visible:border-primary focus-visible:ring-2 focus-visible:ring-primary/15">
+                <option value="All">All court types</option>
+                <option value="Indoor">Indoor</option>
+                <option value="Outdoor">Outdoor</option>
+              </select>
+            </div>
+            <div>
+              <label htmlFor="admin-court-availability" className="sr-only">Availability</label>
+              <select id="admin-court-availability" value={availabilityFilter} onChange={(event) => setAvailabilityFilter(event.target.value as AvailabilityFilter)} className="min-h-10 w-full rounded-lg border border-border bg-[#f8faf7] px-3 text-sm text-foreground outline-none focus-visible:border-primary focus-visible:ring-2 focus-visible:ring-primary/15">
+                <option value="All">Any availability</option>
+                <option value="Available">Available</option>
+                <option value="Unavailable">Unavailable</option>
+              </select>
+            </div>
+            {(search || typeFilter !== "All" || availabilityFilter !== "All") && (
+              <button type="button" onClick={resetFilters} className="min-h-10 rounded-lg px-3 text-left text-sm font-semibold text-primary hover:bg-primary/5 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary sm:col-span-2 xl:col-span-3 xl:justify-self-end">
+                Reset filters
+              </button>
+            )}
+          </section>
 
-      <section aria-label="Court filters" className="grid gap-4 sm:grid-cols-2">
-        <div>
-          <label htmlFor="admin-court-type" className="text-sm font-semibold text-foreground">Court type</label>
-          <select id="admin-court-type" value={typeFilter} onChange={(event) => setTypeFilter(event.target.value as CourtTypeFilter)} className={filterStyles}>
-            <option>All</option>
-            <option>Indoor</option>
-            <option>Outdoor</option>
-          </select>
-        </div>
-        <div>
-          <label htmlFor="admin-court-availability" className="text-sm font-semibold text-foreground">Availability</label>
-          <select id="admin-court-availability" value={availabilityFilter} onChange={(event) => setAvailabilityFilter(event.target.value as AvailabilityFilter)} className={filterStyles}>
-            <option>All</option>
-            <option>Available</option>
-            <option>Unavailable</option>
-          </select>
-        </div>
-      </section>
-
-      {editorOpen && (
-        <CourtEditorForm
-          key={editorKey}
-          initialCourt={editingCourt}
-          onSave={saveCourt}
-          isSubmitting={isSavingCourt || isRefreshingCreatedCourts}
-          isSubmitLocked={creationOutcome !== "idle"}
-          submitPendingLabel={isRefreshingCreatedCourts ? "Refreshing courts..." : "Saving court..."}
-          submitLockedLabel={creationOutcome === "saved" ? "Court saved" : "Refresh before retrying"}
-          submissionError={submissionError}
-          serverFieldErrors={submissionFieldErrors}
-          onCancel={() => { setEditorOpen(false); setEditingCourt(null); }}
-        />
-      )}
-
-      <section aria-label="Courts table" className="overflow-hidden rounded-2xl border border-border bg-white shadow-sm">
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border px-4 py-4 sm:px-5">
-          <p aria-live="polite" className="text-sm font-medium text-muted">{filteredCourts.length} {filteredCourts.length === 1 ? "court" : "courts"}</p>
-          {(search || typeFilter !== "All" || availabilityFilter !== "All") && (
-            <button type="button" onClick={resetFilters} className="min-h-9 rounded-lg px-3 text-sm font-semibold text-primary hover:bg-primary/5 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary">
-              Reset Filters
-            </button>
+          {editorOpen && (
+            <CourtEditorForm
+              key={editorKey}
+              initialCourt={editingCourt}
+              onSave={saveCourt}
+              isSubmitting={isSavingCourt || isRefreshingCreatedCourts}
+              isSubmitLocked={creationOutcome !== "idle"}
+              submitPendingLabel={isRefreshingCreatedCourts ? "Refreshing courts..." : "Saving court..."}
+              submitLockedLabel={creationOutcome === "saved" ? "Court saved" : "Refresh before retrying"}
+              submissionError={submissionError}
+              serverFieldErrors={submissionFieldErrors}
+              onCancel={() => { setEditorOpen(false); setEditingCourt(null); }}
+            />
           )}
-        </div>
-        {filteredCourts.length ? (
-          <div className="max-w-full overflow-x-auto">
-            <table className="w-full min-w-[56rem] border-collapse text-left text-sm">
-              <caption className="sr-only">Court list with type, location, hourly rate, status, and actions</caption>
-              <thead className="bg-[#f7f9f6] text-xs uppercase tracking-wide text-muted">
-                <tr>
-                  <th scope="col" className="px-5 py-3 font-semibold">Court Name</th>
-                  <th scope="col" className="px-4 py-3 font-semibold">Type</th>
-                  <th scope="col" className="px-4 py-3 font-semibold">Location</th>
-                  <th scope="col" className="px-4 py-3 text-right font-semibold">Hourly Rate</th>
-                  <th scope="col" className="px-4 py-3 font-semibold">Status</th>
-                  <th scope="col" className="px-5 py-3 text-right font-semibold">Actions</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-border">
-                {filteredCourts.map((court) => (
-                  <tr key={court.id} className="text-foreground">
-                    <td className="px-5 py-4 font-semibold">{court.name}</td>
-                    <td className="whitespace-nowrap px-4 py-4">{court.category}</td>
-                    <td className="whitespace-nowrap px-4 py-4">{court.location}</td>
-                    <td className="whitespace-nowrap px-4 py-4 text-right font-medium">{formatPeso(court.pricePerHour)} / hr</td>
-                    <td className="whitespace-nowrap px-4 py-4">
-                      <span className={`inline-flex min-h-7 items-center rounded-full border px-2.5 py-1 text-xs font-semibold ${court.available ? "border-green-200 bg-green-50 text-green-800" : "border-gray-200 bg-gray-100 text-gray-700"}`}>
-                        {court.available ? "Available" : "Unavailable"}
-                      </span>
-                    </td>
-                    <td className="whitespace-nowrap px-5 py-4">
-                      <div className="flex justify-end gap-1">
-                        <Link href={`/courts/${court.id}`} className="inline-flex min-h-9 items-center rounded-lg px-2.5 text-xs font-semibold text-primary hover:bg-primary/5 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-primary">View</Link>
-                        <button type="button" disabled={editorOpen || isSavingCourt || isRefreshingCreatedCourts} onClick={() => openEditForm(court)} className="min-h-9 rounded-lg px-2.5 text-xs font-semibold text-foreground hover:bg-gray-100 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-primary disabled:cursor-not-allowed disabled:opacity-50">Edit</button>
-                        {/* <button type="button" disabled title="Court deletion is not available yet." className="min-h-9 cursor-not-allowed rounded-lg px-2.5 text-xs font-semibold text-gray-400">Delete</button> */}
-                      </div>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        ) : (
-          <div className="px-5 py-12 text-center">
-            <h2 className="text-lg font-bold text-foreground">No courts found</h2>
-            <p className="mt-2 text-sm text-muted">Try another search or update your filters.</p>
-            <Button type="button" variant="secondary" onClick={resetFilters} className="mt-4">Reset Filters</Button>
-          </div>
-        )}
-      </section>
+
+          <section aria-label="Courts table" className="overflow-hidden rounded-xl border border-border bg-white">
+            {filteredCourts.length ? (
+              <div className="max-w-full overflow-x-auto p-2.5 sm:p-3">
+                <table className="w-full min-w-[48rem] border-collapse text-left text-sm">
+                  <caption className="sr-only">Court list with type, hourly rate, availability, operating hours, and actions</caption>
+                  <thead className="bg-[#f0f4f1] text-[10px] uppercase tracking-wide text-[#53645d]">
+                    <tr>
+                      <th scope="col" className="rounded-l-lg px-3 py-3 font-semibold">Court</th>
+                      <th scope="col" className="px-3 py-3 font-semibold">Type</th>
+                      <th scope="col" className="px-3 py-3 font-semibold">Hourly rate</th>
+                      <th scope="col" className="px-3 py-3 font-semibold">Availability</th>
+                      <th scope="col" className="px-3 py-3 font-semibold">Operating hours</th>
+                      <th scope="col" className="rounded-r-lg px-3 py-3 text-right font-semibold">Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-border">
+                    {filteredCourts.map((court) => {
+                      const isMenuOpen = openActionsCourtId === court.id;
+
+                      return (
+                        <tr key={court.id} className="text-foreground transition-colors hover:bg-[#fbfcfa]">
+                          <td className="px-3 py-4">
+                            <p className="font-semibold text-primary">{court.name}</p>
+                            <p className="mt-1 text-xs font-normal text-muted">{court.location}</p>
+                          </td>
+                          <td className="whitespace-nowrap px-3 py-4 text-muted">{court.category}</td>
+                          <td className="whitespace-nowrap px-3 py-4 font-medium">{formatPeso(court.pricePerHour)} / hr</td>
+                          <td className="whitespace-nowrap px-3 py-4">
+                            <span className={`inline-flex min-h-6 min-w-20 items-center rounded-full px-2.5 py-1 text-xs font-medium ${court.available ? "bg-[#e5f5ec] text-[#087a4f]" : "bg-[#edf0ee] text-[#66736d]"}`}>
+                              {court.available ? "Available" : "Unavailable"}
+                            </span>
+                          </td>
+                          <td className="whitespace-nowrap px-3 py-4 text-xs text-muted">{court.operatingHours}</td>
+                          <td className="whitespace-nowrap px-3 py-4">
+                            <div className="flex items-center justify-end gap-1">
+                              <button
+                                type="button"
+                                disabled={editorOpen || isSavingCourt || isRefreshingCreatedCourts}
+                                onClick={() => openEditForm(court)}
+                                className="min-h-9 rounded-md px-2.5 text-xs font-semibold text-primary hover:bg-primary/5 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-primary disabled:cursor-not-allowed disabled:opacity-50"
+                              >
+                                Edit
+                              </button>
+                              <div ref={isMenuOpen ? actionsMenuRef : null} className="relative">
+                                <button
+                                  type="button"
+                                  aria-label={`More actions for ${court.name}`}
+                                  aria-haspopup="menu"
+                                  aria-expanded={isMenuOpen}
+                                  onClick={() => setOpenActionsCourtId(isMenuOpen ? null : court.id)}
+                                  className="flex min-h-9 min-w-9 items-center justify-center rounded-md text-muted hover:bg-[#f0f4f1] focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-primary"
+                                >
+                                  <span aria-hidden="true" className="text-lg leading-none">···</span>
+                                </button>
+                                <div role="menu" aria-label={`Actions for ${court.name}`} hidden={!isMenuOpen} className="absolute right-0 top-full z-20 mt-1 min-w-36 rounded-lg border border-border bg-white p-1 shadow-lg">
+                                    <Link
+                                      role="menuitem"
+                                      href={`/courts/${court.id}`}
+                                      onClick={() => setOpenActionsCourtId(null)}
+                                      className="flex min-h-9 items-center rounded-md px-3 text-sm text-foreground hover:bg-[#f0f4f1] focus-visible:outline-2 focus-visible:outline-primary"
+                                    >
+                                      View court
+                                    </Link>
+                                  <button
+                                    type="button"
+                                    role="menuitem"
+                                    disabled
+                                    title="Court deletion is not available from this page."
+                                    className="flex min-h-9 w-full items-center rounded-md px-3 text-left text-sm text-muted disabled:cursor-not-allowed disabled:opacity-50"
+                                  >
+                                    Delete
+                                  </button>
+                                </div>
+                              </div>
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            ) : (
+              <div className="px-5 py-12 text-center">
+                <h2 className="text-lg font-bold text-foreground">{localCourts.length ? "No courts match these filters" : "No courts yet"}</h2>
+                <p className="mt-2 text-sm text-muted">
+                  {localCourts.length ? "Try another search or update your filters." : "Add a court to start managing your facility inventory."}
+                </p>
+                {localCourts.length ? (
+                  <button type="button" onClick={resetFilters} className="mt-4 min-h-9 rounded-lg px-3 text-sm font-semibold text-primary hover:bg-primary/5 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary">
+                    Reset filters
+                  </button>
+                ) : (
+                  <Button type="button" onClick={openAddForm} className="mt-4">Add court</Button>
+                )}
+              </div>
+            )}
+            <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border px-4 py-3 text-xs text-muted sm:px-5">
+              <p aria-live="polite">Showing {filteredCourts.length} of {localCourts.length} courts</p>
+            </div>
+          </section>
+        </>
+      )}
     </div>
   );
 }

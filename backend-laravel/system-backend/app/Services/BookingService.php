@@ -9,9 +9,18 @@ use Illuminate\Support\Facades\DB;
 
 class BookingService
 {
-    public function getAllBookings(int $userId)
+    public function getAllUserBookings(int $userId)
     {
         return Booking::with(['user', 'court'])->where('user_id', $userId)->get();
+    }
+
+    public function getAllBookings(int $perPage = 15)
+    {
+        return Booking::query()
+            ->with(['user:id,name,email', 'court'])
+            ->orderByDesc('created_at')
+            ->orderByDesc('id')
+            ->paginate($perPage);
     }
 
     public function getBookingById(int $id, int $userId)
@@ -153,8 +162,7 @@ class BookingService
         array $bookingData,
         int $courtId,
         ?int $excludedBookingId = null
-    ): void
-    {
+    ): void {
         $query = Booking::where('court_id', $courtId)
             ->where('booking_date', $bookingData['booking_date'])
             ->where('start_time', '<', $bookingData['end_time'])

@@ -68,5 +68,10 @@ Route::prefix('admin')->middleware(['auth:sanctum', 'can:access-admin-api'])->gr
         Route::delete('/{id}', [CourtController::class, 'destroy'])
             ->name('admin.courts.destroy');
     });
+
+    Route::prefix('bookings')->group(function () {
+        Route::get('/', [BookingController::class, 'adminIndex'])
+            ->name('admin.bookings.index');
+    });
 });
 

@@ -1,5 +1,5 @@
 import type { Booking, BookingStatus } from "./booking-api";
-import { formatTime } from "./booking-utils";
+import { formatTime, timeToMinutes } from "./booking-utils";
 import { parseLocalDate } from "./booking-utils";
 import type { RescheduleBookingPayload } from "./booking-api";
 
@@ -18,6 +18,25 @@ export function formatBookingListTime(value: string): string {
     }
 
     return formatTime(value.slice(0, 5));
+}
+
+/** Format a same-day booking duration from its stored local wall-clock times. */
+export function formatBookingDuration(start: string, end: string): string {
+    const validTime = (time: string) => /^([01]\d|2[0-3]):[0-5]\d(?::[0-5]\d)?$/.test(time);
+    if (!validTime(start) || !validTime(end)) return "Duration unavailable";
+
+    const durationMinutes = timeToMinutes(end) - timeToMinutes(start);
+    if (durationMinutes <= 0) return "Duration unavailable";
+    if (durationMinutes % 60 === 0) {
+        const hours = durationMinutes / 60;
+        return `${hours} ${hours === 1 ? "hr" : "hrs"}`;
+    }
+    if (durationMinutes % 30 === 0) return `${(durationMinutes / 60).toFixed(1)} hrs`;
+
+    const hours = Math.floor(durationMinutes / 60);
+    const minutes = durationMinutes % 60;
+    if (hours === 0) return `${minutes} min`;
+    return `${hours} hr ${minutes} min`;
 }
 
 /** Preserve the decimal amount from Laravel without floating-point arithmetic. */

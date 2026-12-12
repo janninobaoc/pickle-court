@@ -3,6 +3,7 @@ import type { Booking } from "../app/lib/booking-api";
 import {
     bookingStatusLabel,
     formatBookingAmount,
+    formatBookingDuration,
     formatBookingListDate,
     formatBookingListTime,
     hasBookingEnded,
@@ -38,6 +39,14 @@ describe("booking display formatting", () => {
         expect(formatBookingListTime("10:00")).toBe("10:00 AM");
         expect(formatBookingListTime("22:15:00")).toBe("10:15 PM");
         expect(formatBookingListTime("not-a-time")).toBe("Time unavailable");
+    });
+
+    it("formats booking duration from the stored start and end times", () => {
+        expect(formatBookingDuration("09:00:00", "10:30:00")).toBe("1.5 hrs");
+        expect(formatBookingDuration("09:00", "10:00")).toBe("1 hr");
+        expect(formatBookingDuration("09:00", "09:45")).toBe("45 min");
+        expect(formatBookingDuration("10:00", "09:00")).toBe("Duration unavailable");
+        expect(formatBookingDuration("invalid", "10:00")).toBe("Duration unavailable");
     });
 
     it("formats decimal amounts with two places without floating-point calculations", () => {

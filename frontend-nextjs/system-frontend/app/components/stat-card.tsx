@@ -1,21 +1,30 @@
 type StatCardProps = {
   label: string;
   value: string;
-  detail: string;
-  icon: string;
+  detail?: string;
+  indicator?: { label: string; tone: "neutral" | "pending" | "confirmed" | "cancelled" };
 };
 
-export default function StatCard({ label, value, detail, icon }: StatCardProps) {
+const indicatorStyles = {
+  neutral: "bg-[#e6f0e9] text-primary",
+  pending: "bg-[#fff2d6] text-[#9a5b00]",
+  confirmed: "bg-[#e5f5ec] text-[#087443]",
+  cancelled: "bg-[#fde9e8] text-[#b42318]",
+} as const;
+
+export default function StatCard({ label, value, detail, indicator }: StatCardProps) {
   return (
-    <article className="min-w-0 rounded-2xl border border-border bg-white p-5 shadow-sm transition hover:shadow-soft sm:p-6">
-      <div className="flex items-start justify-between gap-3">
-        <p className="text-sm font-semibold text-muted">{label}</p>
-        <span aria-hidden="true" className="grid size-10 shrink-0 place-items-center rounded-xl bg-accent/45 text-lg font-bold text-primary">
-          {icon}
-        </span>
+    <article className="flex min-h-24 min-w-0 flex-col rounded-xl border border-border bg-white p-4">
+      <div className="flex items-center justify-between gap-2">
+        <p className="text-xs font-medium text-muted">{label}</p>
+        {indicator && (
+          <span aria-hidden="true" className={`grid size-6 shrink-0 place-items-center rounded-full text-[9px] font-semibold ${indicatorStyles[indicator.tone]}`}>
+            {indicator.label}
+          </span>
+        )}
       </div>
-      <p className="mt-4 break-words text-2xl font-bold tracking-tight text-foreground sm:text-3xl">{value}</p>
-      <p className="mt-1 text-xs leading-5 text-muted">{detail}</p>
+      <p className="mt-2 break-words text-2xl font-bold leading-none tracking-tight text-foreground">{value}</p>
+      {detail && <p className="mt-2 text-[10px] leading-tight text-primary">{detail}</p>}
     </article>
   );
 }

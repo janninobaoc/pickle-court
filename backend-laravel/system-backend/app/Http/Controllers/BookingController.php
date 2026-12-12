@@ -24,7 +24,7 @@ class BookingController extends Controller
     public function index(Request $request)
     {
         try {
-            $bookings = $this->bookingService->getAllBookings($request->user()->id);
+            $bookings = $this->bookingService->getAllUserBookings($request->user()->id);
 
             return response()->json([
                 'status' => Response::HTTP_OK,
@@ -36,6 +36,30 @@ class BookingController extends Controller
             return response()->json([
                 'message' => 'Unable to retrieve bookings.',
             ], 500);
+        }
+    }
+
+    public function adminIndex(Request $request)
+    {
+        $validated = $request->validate([
+            'per_page' => ['sometimes', 'integer', 'min:1', 'max:100'],
+        ]);
+
+        $perPage = (int) ($validated['per_page'] ?? 15);
+
+        try {
+            $bookings = $this->bookingService->getAllBookings($perPage);
+
+            return response()->json([
+                'status' => Response::HTTP_OK,
+                'data' => $bookings,
+            ], Response::HTTP_OK);
+        } catch (\Throwable $e) {
+            report($e);
+
+            return response()->json([
+                'message' => 'Unable to retrieve bookings.',
+            ], Response::HTTP_INTERNAL_SERVER_ERROR);
         }
     }
 
@@ -75,12 +99,10 @@ class BookingController extends Controller
             return response()->json([
                 'message' => 'Court not found.'
             ], 404);
-
         } catch (\DomainException $e) {
             return response()->json([
                 'message' => $e->getMessage()
             ], 409);
-
         } catch (\Throwable $e) {
             report($e);
 
