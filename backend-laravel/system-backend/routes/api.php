@@ -52,12 +52,12 @@ Route::middleware('auth:sanctum')->group(function () {
 
 Route::prefix('admin')->middleware(['auth:sanctum', 'can:access-admin-api'])->group(function () {
     Route::prefix('courts')->group(function () {
-        Route::get('/', [CourtController::class, 'index'])
+        Route::get('/', [CourtController::class, 'adminIndex'])
             ->name('admin.courts.index');
 
-        Route::get('/{id}', [CourtController::class, 'show'])
-            ->whereNumber('id')
-            ->name('admin.courts.show');
+        // Route::get('/{id}', [CourtController::class, 'show'])
+        //     ->whereNumber('id')
+        //     ->name('admin.courts.show');
 
         Route::post('/', [CourtController::class, 'store'])
             ->name('admin.courts.store');
@@ -65,8 +65,8 @@ Route::prefix('admin')->middleware(['auth:sanctum', 'can:access-admin-api'])->gr
         Route::put('/{court}', [CourtController::class, 'update'])
             ->name('admin.courts.update');
 
-        Route::delete('/{id}', [CourtController::class, 'destroy'])
-            ->name('admin.courts.destroy');
+        // Route::delete('/{id}', [CourtController::class, 'destroy'])
+        //     ->name('admin.courts.destroy');
     });
 
     Route::prefix('bookings')->group(function () {

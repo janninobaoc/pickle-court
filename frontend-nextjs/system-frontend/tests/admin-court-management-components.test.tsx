@@ -1,9 +1,10 @@
-import type { ReactElement, ReactNode } from "react";
+import type { ComponentProps, ReactElement, ReactNode } from "react";
 import { isValidElement } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import AdminCourtManagement from "../app/components/admin-court-management";
 import Button from "../app/components/button";
 import CourtEditorForm from "../app/components/court-editor-form";
+import CourtEditorDialog from "../app/components/court-editor-dialog";
 import type { Court } from "../app/types/court";
 import { AdminCourtsApiError } from "../app/lib/admin-courts-api";
 import type {
@@ -189,7 +190,7 @@ function createButtonClick(element: ReactElement<ElementProps> | undefined) {
   if (typeof onClick !== "function") {
     throw new Error("Expected the button to have an onClick handler.");
   }
-  return onClick as () => void;
+  return onClick as (...args: unknown[]) => void;
 }
 
 function renderManagement(hooks: HookHarness) {
@@ -201,6 +202,10 @@ function renderEditor(
   props: ElementProps,
 ) {
   return renderWith(hooks, () => CourtEditorForm(props as never));
+}
+
+function renderDialog(hooks: HookHarness, props: ComponentProps<typeof CourtEditorDialog>) {
+  return renderWith(hooks, () => CourtEditorDialog(props));
 }
 
 async function loadCourts(hooks: HookHarness) {
@@ -229,11 +234,18 @@ function deferred<T>() {
 
 async function openCreationEditor(hooks: HookHarness) {
   const tree = renderManagement(hooks);
-  createButtonClick(findButton(tree, "Add Court"))();
+  const trigger = { focus: vi.fn() } as unknown as HTMLButtonElement;
+  createButtonClick(findButton(tree, "Add Court"))({ currentTarget: trigger });
   const openedTree = renderManagement(hooks);
+  const dialog = findElement(openedTree, (element) => element.type === CourtEditorDialog);
+  expect(dialog).toBeDefined();
+  expect(propsOf(dialog as ReactElement<ElementProps>).open).toBe(true);
+  expect(propsOf(dialog as ReactElement<ElementProps>).title).toBe("Add New Court");
+  expect(propsOf(dialog as ReactElement<ElementProps>).submitLabel).toBe("Create Court");
+  expect((propsOf(dialog as ReactElement<ElementProps>).returnFocusRef as { current: HTMLElement | null }).current).toBe(trigger);
   const editor = findElement(openedTree, (element) => element.type === CourtEditorForm);
   if (!editor) throw new Error("Expected the court editor to open.");
-  return { tree: openedTree, editor, props: propsOf(editor) };
+  return { tree: openedTree, editor, props: propsOf(editor), trigger };
 }
 
 async function openEditEditor(hooks: HookHarness) {
@@ -244,12 +256,19 @@ async function openEditEditor(hooks: HookHarness) {
   if (!editButton) throw new Error("Expected the court Edit button.");
   const onClick = propsOf(editButton).onClick;
   if (typeof onClick !== "function") throw new Error("Expected Edit to have an onClick handler.");
-  (onClick as () => void)();
+  const trigger = { focus: vi.fn() } as unknown as HTMLButtonElement;
+  (onClick as (event: { currentTarget: HTMLButtonElement }) => void)({ currentTarget: trigger });
 
   const openTree = renderManagement(hooks);
+  const dialog = findElement(openTree, (element) => element.type === CourtEditorDialog);
+  expect(dialog).toBeDefined();
+  expect(propsOf(dialog as ReactElement<ElementProps>).open).toBe(true);
+  expect(propsOf(dialog as ReactElement<ElementProps>).title).toBe("Edit Court");
+  expect(propsOf(dialog as ReactElement<ElementProps>).submitLabel).toBe("Save Changes");
+  expect((propsOf(dialog as ReactElement<ElementProps>).returnFocusRef as { current: HTMLElement | null }).current).toBe(trigger);
   const editor = findElement(openTree, (element) => element.type === CourtEditorForm);
   if (!editor) throw new Error("Expected the court editor to open for editing.");
-  return { tree: openTree, editor, props: propsOf(editor) };
+  return { tree: openTree, editor, props: propsOf(editor), trigger };
 }
 
 function changeEditorValue(
@@ -506,10 +525,33 @@ describe("Admin Court Management creation workflow", () => {
       available: true,
     });
     const form = renderEditor(editorHooks, props);
-    expect(textContent(form)).toContain("Edit Court");
     expect(propsOf(findElement(form, (element) => propsOf(element).id === "court-name") as ReactElement<ElementProps>).value).toBe("Riverside Indoor Court");
     expect(propsOf(findElement(form, (element) => propsOf(element).id === "court-rate") as ReactElement<ElementProps>).value).toBe("350.5");
     expect(propsOf(findElement(form, (element) => propsOf(element).id === "court-status") as ReactElement<ElementProps>).value).toBe("true");
+  });
+
+  it("starts a fresh Add session after closing Edit instead of retaining edited values", async () => {
+    const { tree: editTree, editor: editEditor } = await openEditEditor(managementHooks);
+    const editKey = editEditor.key;
+    changeEditorValue(editorHooks, propsOf(editEditor), "court-name", "Unsaved edit value");
+
+    const editDialog = findElement(editTree, (element) => element.type === CourtEditorDialog);
+    const requestClose = propsOf(editDialog as ReactElement<ElementProps>).onRequestClose;
+    if (typeof requestClose !== "function") throw new Error("Expected the dialog close handler.");
+    (requestClose as () => void)();
+
+    let tree = renderManagement(managementHooks);
+    createButtonClick(findButton(tree, "Add Court"))();
+    tree = renderManagement(managementHooks);
+    const addEditor = findElement(tree, (element) => element.type === CourtEditorForm);
+    expect(addEditor).toBeDefined();
+    expect(addEditor?.key).not.toBe(editKey);
+    expect(propsOf(addEditor as ReactElement<ElementProps>).initialCourt).toBeNull();
+
+    editorHooks.slots = [];
+    editorHooks.cursor = 0;
+    const addForm = renderEditor(editorHooks, propsOf(addEditor as ReactElement<ElementProps>));
+    expect(propsOf(findElement(addForm, (element) => propsOf(element).id === "court-name") as ReactElement<ElementProps>).value).toBe("");
   });
 
   it("sends mapped values to updateAdminCourt and replaces the selected court with Laravel's saved response", async () => {
@@ -585,7 +627,8 @@ describe("Admin Court Management creation workflow", () => {
     const pendingEditor = findElement(pendingTree, (element) => element.type === CourtEditorForm);
     expect(pendingEditor).toBeDefined();
     expect(propsOf(pendingEditor as ReactElement<ElementProps>).isSubmitting).toBe(true);
-    expect(textContent(renderEditor(editorHooks, propsOf(pendingEditor as ReactElement<ElementProps>)))).toContain("Saving court...");
+    const dialog = findElement(pendingTree, (element) => element.type === CourtEditorDialog);
+    expect(propsOf(dialog as ReactElement<ElementProps>).submitPendingLabel).toBe("Saving court...");
     expect(propsOf(findNativeButton(pendingTree, "Edit") as ReactElement<ElementProps>).disabled).toBe(true);
 
     await (props.onSave as (changes: Omit<Court, "id">) => Promise<void>)(validChanges);
@@ -696,12 +739,14 @@ describe("Admin Court Management creation workflow", () => {
     expect(textContent(tree)).toContain("Court saved. Refreshing the court list...");
     const pendingEditor = findElement(tree, (element) => element.type === CourtEditorForm);
     expect(propsOf(pendingEditor as ReactElement<ElementProps>).isSubmitting).toBe(true);
+    const dialog = findElement(tree, (element) => element.type === CourtEditorDialog);
+    expect(propsOf(dialog as ReactElement<ElementProps>).dismissalLocked).toBe(true);
+    expect(propsOf(dialog as ReactElement<ElementProps>).submitPendingLabel).toBe("Refreshing courts...");
     const pendingForm = renderEditor(
       editorHooks,
       propsOf(pendingEditor as ReactElement<ElementProps>),
     );
     expect(propsOf(findForm(pendingForm))["aria-busy"]).toBe(true);
-    expect(textContent(pendingForm)).toContain("Refreshing courts...");
     expect(textContent(tree)).not.toContain("Court created successfully.");
 
     refresh.resolve([initialApiCourt, createdApiCourt]);
@@ -767,7 +812,8 @@ describe("Admin Court Management creation workflow", () => {
       propsOf(editor as ReactElement<ElementProps>),
     );
     expect(propsOf(findForm(pendingForm))["aria-busy"]).toBe(true);
-    expect(textContent(pendingForm)).toContain("Saving court...");
+    const dialog = findElement(tree, (element) => element.type === CourtEditorDialog);
+    expect(propsOf(dialog as ReactElement<ElementProps>).submitPendingLabel).toBe("Saving court...");
     expect(textContent(tree)).not.toContain("Court created successfully.");
 
     createRequest.resolve({ status: 200, message: "Court created" });
@@ -847,6 +893,9 @@ describe("Admin Court Management creation workflow", () => {
     const tree = renderManagement(managementHooks);
     expect(harness.createAdminCourt).toHaveBeenCalledTimes(1);
     expect(harness.getAdminCourts).toHaveBeenCalledTimes(1);
+    const dialog = findElement(tree, (element) => element.type === CourtEditorDialog);
+    expect(propsOf(dialog as ReactElement<ElementProps>).dismissalLocked).toBe(true);
+    expect(textContent(dialog as ReactElement<ElementProps>)).toContain("Refresh court list");
     expect(textContent(tree)).toContain("The request outcome is unclear.");
     expect(textContent(tree)).not.toContain("Court created successfully.");
     const editor = findElement(tree, (element) => element.type === CourtEditorForm);
@@ -908,5 +957,242 @@ describe("Admin Court Management creation workflow", () => {
     expect(findElement(tree, (element) => element.type === CourtEditorForm)).toBeUndefined();
     expect(harness.getAdminCourts).toHaveBeenCalledTimes(3);
     expect(harness.createAdminCourt).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("CourtEditorDialog dismissal and focus", () => {
+  let dialogHooks: HookHarness;
+
+  beforeEach(() => {
+    vi.resetAllMocks();
+    dialogHooks = createHookHarness();
+    harness.activeHooks = null;
+    harness.useState.mockImplementation((initial: unknown) => {
+      const hooks = harness.activeHooks;
+      if (!hooks) throw new Error("useState called without an active hook harness.");
+      const index = hooks.cursor++;
+      if (!(index in hooks.slots)) {
+        hooks.slots[index] = typeof initial === "function"
+          ? (initial as () => unknown)()
+          : initial;
+      }
+      const setState = (next: unknown) => {
+        const current = hooks.slots[index];
+        hooks.slots[index] = typeof next === "function"
+          ? (next as (value: unknown) => unknown)(current)
+          : next;
+      };
+      return [hooks.slots[index], setState];
+    });
+    harness.useEffect.mockImplementation((effect: () => void | (() => void)) => {
+      const hooks = harness.activeHooks;
+      if (!hooks) throw new Error("useEffect called without an active hook harness.");
+      hooks.cursor += 1;
+      hooks.effects.push(effect);
+    });
+    harness.useRef.mockImplementation((initial: unknown) => {
+      const hooks = harness.activeHooks;
+      if (!hooks) throw new Error("useRef called without an active hook harness.");
+      const index = hooks.cursor++;
+      if (!(index in hooks.slots)) hooks.slots[index] = { current: initial };
+      return hooks.slots[index];
+    });
+  });
+
+  function makeDialogProps(overrides: Partial<ComponentProps<typeof CourtEditorDialog>> = {}) {
+    return {
+      open: true,
+      dismissalLocked: false,
+      dirty: false,
+      title: "Add New Court",
+      description: "New courts are saved to the shared court listings.",
+      isSubmitting: false,
+      isSubmitLocked: false,
+      submitLabel: "Create Court",
+      submitPendingLabel: "Saving court...",
+      submitLockedLabel: "Refresh before retrying",
+      returnFocusRef: { current: null } as { current: HTMLElement | null },
+      onRequestClose: vi.fn(),
+      children: null,
+      ...overrides,
+    } as ComponentProps<typeof CourtEditorDialog>;
+  }
+
+  function attachNativeDialog(tree: ReactNode, activeElement?: HTMLElement, fallbackFocus?: HTMLElement) {
+    const dialogElement = findElement(tree, (element) => element.type === "dialog");
+    if (!dialogElement) throw new Error("Expected the native dialog element.");
+    const firstField = { focus: vi.fn(), isConnected: true } as unknown as HTMLElement;
+    const nativeDialog = {
+      open: false,
+      showModal: vi.fn(function (this: { open: boolean }) { this.open = true; }),
+      close: vi.fn(function (this: { open: boolean }) { this.open = false; }),
+      querySelector: vi.fn(() => firstField),
+      ownerDocument: {
+        activeElement: activeElement ?? firstField,
+        querySelector: vi.fn(() => fallbackFocus ?? null),
+      },
+    };
+    const dialogRef = propsOf(dialogElement).ref as { current: HTMLDialogElement | null };
+    dialogRef.current = nativeDialog as unknown as HTMLDialogElement;
+    return { nativeDialog, firstField };
+  }
+
+  function runEffect(index: number) {
+    const effect = dialogHooks.effects[index];
+    if (!effect) throw new Error(`Expected dialog effect ${index}.`);
+    effect();
+  }
+
+  it("routes clean Cancel, Escape, and backdrop dismissal through the same close callback", () => {
+    const onRequestClose = vi.fn();
+    const props = makeDialogProps({ onRequestClose });
+    const tree = renderDialog(dialogHooks, props);
+    const { nativeDialog } = attachNativeDialog(tree);
+    runEffect(0);
+    expect(nativeDialog.showModal).toHaveBeenCalledOnce();
+
+    const cancelButton = findNativeButton(tree, "Cancel");
+    const onCancelClick = propsOf(cancelButton as ReactElement<ElementProps>).onClick;
+    if (typeof onCancelClick !== "function") throw new Error("Expected the Cancel action.");
+    (onCancelClick as () => void)();
+
+    const dialogElement = findElement(tree, (element) => element.type === "dialog");
+    const onEscape = propsOf(dialogElement as ReactElement<ElementProps>).onCancel;
+    if (typeof onEscape !== "function") throw new Error("Expected the native cancel handler.");
+    const preventDefault = vi.fn();
+    (onEscape as (event: { preventDefault: () => void }) => void)({ preventDefault });
+    expect(preventDefault).toHaveBeenCalledOnce();
+
+    const onBackdropClick = propsOf(dialogElement as ReactElement<ElementProps>).onClick;
+    if (typeof onBackdropClick !== "function") throw new Error("Expected the backdrop click handler.");
+    (onBackdropClick as (event: { target: unknown; currentTarget: unknown }) => void)({
+      target: nativeDialog,
+      currentTarget: nativeDialog,
+    });
+    expect(onRequestClose).toHaveBeenCalledTimes(3);
+  });
+
+  it("asks before discarding dirty values and restores focus when the user keeps editing", () => {
+    const onRequestClose = vi.fn();
+    const previouslyFocused = { focus: vi.fn(), isConnected: true } as unknown as HTMLElement;
+    const props = makeDialogProps({
+      dirty: true,
+      onRequestClose,
+      children: <div id="preserved-editor-content">Current editor values</div>,
+    });
+    let tree = renderDialog(dialogHooks, props);
+    const { nativeDialog } = attachNativeDialog(tree, previouslyFocused);
+    runEffect(0);
+
+    const dialogElement = findElement(tree, (element) => element.type === "dialog");
+    const onEscape = propsOf(dialogElement as ReactElement<ElementProps>).onCancel;
+    if (typeof onEscape !== "function") throw new Error("Expected the native cancel handler.");
+    (onEscape as (event: { preventDefault: () => void }) => void)({ preventDefault: vi.fn() });
+
+    tree = renderDialog(dialogHooks, props);
+    expect(textContent(tree)).toContain("Discard unsaved changes?");
+    expect(findElement(tree, (element) => propsOf(element).id === "preserved-editor-content")).toBeDefined();
+    expect(findElement(tree, (element) => propsOf(element).className === "hidden")).toBeDefined();
+    expect(onRequestClose).not.toHaveBeenCalled();
+    const keepEditing = findNativeButton(tree, "Keep editing");
+    const keepRef = propsOf(keepEditing as ReactElement<ElementProps>).ref as { current: HTMLButtonElement | null };
+    const keepButton = { focus: vi.fn() } as unknown as HTMLButtonElement;
+    keepRef.current = keepButton;
+    runEffect(1);
+    expect(keepButton.focus).toHaveBeenCalledOnce();
+
+    const keepHandler = propsOf(keepEditing as ReactElement<ElementProps>).onClick;
+    if (typeof keepHandler !== "function") throw new Error("Expected the keep-editing action.");
+    (keepHandler as () => void)();
+    tree = renderDialog(dialogHooks, props);
+    runEffect(1);
+    expect(previouslyFocused.focus).toHaveBeenCalledOnce();
+    expect(textContent(tree)).not.toContain("Discard unsaved changes?");
+    expect(onRequestClose).not.toHaveBeenCalled();
+
+    const cancelButton = findNativeButton(tree, "Cancel");
+    const cancelHandler = propsOf(cancelButton as ReactElement<ElementProps>).onClick;
+    if (typeof cancelHandler !== "function") throw new Error("Expected the footer Cancel action.");
+    (cancelHandler as () => void)();
+    tree = renderDialog(dialogHooks, props);
+    expect(textContent(tree)).toContain("Discard unsaved changes?");
+    const cancelPrompt = findElement(tree, (element) => element.type === "dialog");
+    const closePrompt = propsOf(cancelPrompt as ReactElement<ElementProps>).onCancel;
+    if (typeof closePrompt !== "function") throw new Error("Expected Escape to dismiss the discard prompt.");
+    (closePrompt as (event: { preventDefault: () => void }) => void)({ preventDefault: vi.fn() });
+    tree = renderDialog(dialogHooks, props);
+    runEffect(1);
+    expect(textContent(tree)).not.toContain("Discard unsaved changes?");
+
+    const currentDialog = findElement(tree, (element) => element.type === "dialog");
+    const backdropClick = propsOf(currentDialog as ReactElement<ElementProps>).onClick;
+    if (typeof backdropClick !== "function") throw new Error("Expected the backdrop handler.");
+    (backdropClick as (event: { target: unknown; currentTarget: unknown }) => void)({
+      target: nativeDialog,
+      currentTarget: nativeDialog,
+    });
+    tree = renderDialog(dialogHooks, props);
+    const discard = findNativeButton(tree, "Discard changes");
+    const discardHandler = propsOf(discard as ReactElement<ElementProps>).onClick;
+    if (typeof discardHandler !== "function") throw new Error("Expected the discard action.");
+    (discardHandler as () => void)();
+    expect(onRequestClose).toHaveBeenCalledOnce();
+  });
+
+  it("blocks Cancel, Escape, and backdrop dismissal while submission recovery is locked", () => {
+    const onRequestClose = vi.fn();
+    const props = makeDialogProps({ dismissalLocked: true, dirty: true, onRequestClose });
+    const tree = renderDialog(dialogHooks, props);
+    const { nativeDialog } = attachNativeDialog(tree);
+    runEffect(0);
+
+    const cancelButton = findNativeButton(tree, "Cancel");
+    expect(propsOf(cancelButton as ReactElement<ElementProps>).disabled).toBe(true);
+    const dialogElement = findElement(tree, (element) => element.type === "dialog");
+    const onEscape = propsOf(dialogElement as ReactElement<ElementProps>).onCancel;
+    const preventDefault = vi.fn();
+    (onEscape as (event: { preventDefault: () => void }) => void)({ preventDefault });
+    const onBackdropClick = propsOf(dialogElement as ReactElement<ElementProps>).onClick;
+    (onBackdropClick as (event: { target: unknown; currentTarget: unknown }) => void)({
+      target: nativeDialog,
+      currentTarget: nativeDialog,
+    });
+
+    expect(preventDefault).toHaveBeenCalledOnce();
+    expect(textContent(tree)).not.toContain("Discard unsaved changes?");
+    expect(onRequestClose).not.toHaveBeenCalled();
+  });
+
+  it("focuses the first field on open and restores focus to its Add trigger on close", () => {
+    const trigger = { focus: vi.fn(), isConnected: true } as unknown as HTMLElement;
+    const returnFocusRef = { current: trigger };
+    const props = makeDialogProps({ returnFocusRef });
+    let tree = renderDialog(dialogHooks, props);
+    const { nativeDialog, firstField } = attachNativeDialog(tree, trigger);
+    runEffect(0);
+    expect(firstField.focus).toHaveBeenCalledOnce();
+
+    tree = renderDialog(dialogHooks, { ...props, open: false });
+    runEffect(0);
+    expect(nativeDialog.close).toHaveBeenCalledOnce();
+    expect(trigger.focus).toHaveBeenCalledOnce();
+    expect(returnFocusRef.current).toBeNull();
+  });
+
+  it("uses the persistent Add action when the original trigger was removed from the page", () => {
+    const removedTrigger = { focus: vi.fn(), isConnected: false } as unknown as HTMLElement;
+    const persistentAddButton = { focus: vi.fn(), isConnected: true } as unknown as HTMLElement;
+    const returnFocusRef = { current: removedTrigger };
+    const props = makeDialogProps({ returnFocusRef });
+    let tree = renderDialog(dialogHooks, props);
+    const { nativeDialog } = attachNativeDialog(tree, undefined, persistentAddButton);
+    runEffect(0);
+
+    tree = renderDialog(dialogHooks, { ...props, open: false });
+    runEffect(0);
+
+    expect(nativeDialog.ownerDocument.querySelector).toHaveBeenCalledWith("[data-court-add-trigger]");
+    expect(persistentAddButton.focus).toHaveBeenCalledOnce();
+    expect(returnFocusRef.current).toBeNull();
   });
 });

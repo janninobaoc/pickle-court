@@ -1,8 +1,8 @@
 import type { ComponentProps, ReactElement, ReactNode } from "react";
 import { isValidElement } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import CourtEditorDialog from "../app/components/court-editor-dialog";
 import CourtEditorForm from "../app/components/court-editor-form";
-import Button from "../app/components/button";
 import type { Court } from "../app/types/court";
 
 type HookHarness = {
@@ -21,6 +21,7 @@ const harness = vi.hoisted(() => ({
   activeHooks: null as HookHarness | null,
   useState: vi.fn(),
   useRef: vi.fn(),
+  useEffect: vi.fn(),
 }));
 
 vi.mock("react", async (importOriginal) => {
@@ -29,6 +30,7 @@ vi.mock("react", async (importOriginal) => {
     ...actual,
     useState: (...args: unknown[]) => harness.useState(...args),
     useRef: (...args: unknown[]) => harness.useRef(...args),
+    useEffect: (...args: unknown[]) => harness.useEffect(...args),
   };
 });
 
@@ -75,6 +77,12 @@ function renderForm(hooks: HookHarness, props: FormProps) {
   return CourtEditorForm(props);
 }
 
+function renderDialog(hooks: HookHarness, props: ComponentProps<typeof CourtEditorDialog>) {
+  harness.activeHooks = hooks;
+  hooks.cursor = 0;
+  return CourtEditorDialog(props);
+}
+
 function allElements(node: ReactNode): ReactElement<ElementProps>[] {
   if (Array.isArray(node)) return node.flatMap((child) => allElements(child));
   if (!isValidElement(node)) return [];
@@ -113,15 +121,6 @@ function findForm(tree: ReactNode) {
   return form;
 }
 
-function findSubmitButton(tree: ReactNode) {
-  const button = findElement(
-    tree,
-    (element) => element.type === Button && propsOf(element).type === "submit",
-  );
-  if (!button) throw new Error("Expected the submit button.");
-  return button;
-}
-
 function submit(tree: ReactNode) {
   const onSubmit = propsOf(findForm(tree)).onSubmit;
   if (typeof onSubmit !== "function") throw new Error("Expected the form submit handler.");
@@ -140,6 +139,24 @@ function changeField(
   const onChange = propsOf(findField(tree, id)).onChange;
   if (typeof onChange !== "function") throw new Error(`Expected ${id} to have onChange.`);
   (onChange as (event: { target: { value: string } }) => void)({ target: { value } });
+  return renderForm(hooks, props);
+}
+
+function toggleCheckboxByLabel(hooks: HookHarness, props: FormProps, labelText: string) {
+  const tree = renderForm(hooks, props);
+  const label = findElement(
+    tree,
+    (element) => element.type === "label" && textContent(element).trim() === labelText,
+  );
+  if (!label) throw new Error(`Expected checkbox label ${labelText}.`);
+  const checkbox = findElement(
+    label,
+    (element) => element.type === "input" && propsOf(element).type === "checkbox",
+  );
+  if (!checkbox) throw new Error(`Expected checkbox for ${labelText}.`);
+  const onChange = propsOf(checkbox).onChange;
+  if (typeof onChange !== "function") throw new Error(`Expected ${labelText} change handler.`);
+  (onChange as () => void)();
   return renderForm(hooks, props);
 }
 
@@ -198,7 +215,6 @@ function makeProps(overrides: Partial<FormProps> = {}): FormProps {
   return {
     initialCourt: null,
     onSave: vi.fn(),
-    onCancel: vi.fn(),
     ...overrides,
   };
 }
@@ -251,10 +267,9 @@ describe("CourtEditorForm", () => {
     vi.unstubAllGlobals();
   });
 
-  it("initializes create mode with blank values and Add Court labels", () => {
+  it("initializes create mode with blank values", () => {
     const tree = renderForm(hooks, makeProps());
 
-    expect(textContent(tree)).toContain("Add Court");
     expect(propsOf(findField(tree, "court-name")).value).toBe("");
     expect(propsOf(findField(tree, "court-description")).value).toBe("");
     expect(propsOf(findField(tree, "court-type")).value).toBe("");
@@ -265,13 +280,11 @@ describe("CourtEditorForm", () => {
     expect(propsOf(findField(tree, "court-status")).value).toBe("");
     expect(allElements(tree).filter((element) => propsOf(element).type === "checkbox")
       .every((element) => propsOf(element).checked === false)).toBe(true);
-    expect(textContent(findSubmitButton(tree))).toContain("Add Court");
   });
 
-  it("populates edit mode values and uses edit labels", () => {
+  it("populates edit mode values", () => {
     const tree = renderForm(hooks, makeProps({ initialCourt: editingCourt }));
 
-    expect(textContent(tree)).toContain("Edit Court");
     expect(propsOf(findField(tree, "court-name")).value).toBe(editingCourt.name);
     expect(propsOf(findField(tree, "court-description")).value).toBe(editingCourt.description);
     expect(propsOf(findField(tree, "court-type")).value).toBe("Indoor");
@@ -280,7 +293,6 @@ describe("CourtEditorForm", () => {
     expect(propsOf(findField(tree, "court-opening-time")).value).toBe("08:00");
     expect(propsOf(findField(tree, "court-closing-time")).value).toBe("22:00");
     expect(propsOf(findField(tree, "court-status")).value).toBe("true");
-    expect(textContent(findSubmitButton(tree))).toContain("Save Changes");
     const amenitiesFieldset = findElement(
       tree,
       (element) =>
@@ -367,18 +379,17 @@ describe("CourtEditorForm", () => {
 
     expect(submissionFinished).toBe(false);
     expect(onSave).toHaveBeenCalledTimes(1);
-    const pendingTree = renderForm(hooks, { ...props, isSubmitting: true, submitPendingLabel: "Saving court..." });
+    const pendingTree = renderForm(hooks, { ...props, isSubmitting: true });
     expect(propsOf(findForm(pendingTree))["aria-busy"]).toBe(true);
-    expect(propsOf(findSubmitButton(pendingTree)).disabled).toBe(true);
-    expect(textContent(findSubmitButton(pendingTree))).toContain("Saving court...");
+    await submit(pendingTree);
+    expect(onSave).toHaveBeenCalledTimes(1);
     expect(findElement(pendingTree, (element) => propsOf(element).role === "status")).toBeUndefined();
 
     request.resolve();
     await submission;
     expect(submissionFinished).toBe(true);
     const settledTree = renderForm(hooks, props);
-    expect(propsOf(findSubmitButton(settledTree)).disabled).toBe(false);
-    expect(textContent(findSubmitButton(settledTree))).toContain("Add Court");
+    expect(propsOf(findForm(settledTree))["aria-busy"]).toBeUndefined();
   });
 
   it("blocks a second submit while the first onSave promise is pending", async () => {
@@ -406,7 +417,6 @@ describe("CourtEditorForm", () => {
     let tree = renderForm(hooks, { ...props, submissionError: saveFailure.message });
     expect(propsOf(findField(tree, "court-name")).value).toBe("  New Harbor Court  ");
     expect(textContent(tree)).toContain("Unable to save court.");
-    expect(propsOf(findSubmitButton(tree)).disabled).toBe(false);
 
     changeField(hooks, props, "court-name", "Corrected Harbor Court");
     tree = renderForm(hooks, props);
@@ -440,47 +450,112 @@ describe("CourtEditorForm", () => {
     expect(onSave).toHaveBeenCalledTimes(1);
   });
 
-  it("prevents submission while externally pending or locked and supports Cancel", async () => {
+  it("prevents submission while externally pending or locked", async () => {
     const onSave = vi.fn();
-    const onCancel = vi.fn();
     const pendingProps = makeProps({
       onSave,
-      onCancel,
       isSubmitting: true,
-      submitPendingLabel: "Saving court...",
     });
     let tree = renderForm(hooks, pendingProps);
     await submit(tree);
     expect(onSave).not.toHaveBeenCalled();
-    expect(propsOf(findSubmitButton(tree)).disabled).toBe(true);
-    expect(textContent(findSubmitButton(tree))).toContain("Saving court...");
 
     const lockedProps = makeProps({
       onSave,
-      onCancel,
       isSubmitLocked: true,
-      submitLockedLabel: "Refresh before retrying",
     });
     tree = renderForm(hooks, lockedProps);
     await submit(tree);
     expect(onSave).not.toHaveBeenCalled();
-    expect(propsOf(findSubmitButton(tree)).disabled).toBe(true);
-    expect(textContent(findSubmitButton(tree))).toContain("Refresh before retrying");
+  });
 
-    const closeButton = findElement(
-      tree,
-      (element) => element.type === "button" && textContent(element.props.children).trim() === "Close form",
-    );
-    const cancelButton = allElements(tree).find(
-      (element) => element.type === Button && propsOf(element).type === "button" && textContent(element.props.children).trim() === "Cancel",
-    );
-    const close = propsOf(closeButton as ReactElement<ElementProps>).onClick;
-    const cancel = propsOf(cancelButton as ReactElement<ElementProps>).onClick;
-    if (typeof close !== "function" || typeof cancel !== "function") {
-      throw new Error("Expected both cancel actions to have handlers.");
+  it("renders mode-specific dialog headings and persistent external form actions", () => {
+    const tree = renderDialog(hooks, {
+      open: true,
+      dismissalLocked: false,
+      dirty: true,
+      title: "Add New Court",
+      description: "New courts are saved to the shared court listings.",
+      isSubmitting: false,
+      isSubmitLocked: false,
+      submitLabel: "Create Court",
+      submitPendingLabel: "Saving court...",
+      submitLockedLabel: "Refresh before retrying",
+      onRequestClose: vi.fn(),
+      children: <form id="court-editor-form" />,
+    });
+
+    const dialog = findElement(tree, (element) => element.type === "dialog");
+    expect(dialog).toBeDefined();
+    expect(propsOf(dialog as ReactElement<ElementProps>)["aria-labelledby"]).toBe("court-editor-title");
+    expect(propsOf(dialog as ReactElement<ElementProps>)["data-dirty"]).toBe(true);
+    expect(textContent(tree)).toContain("Add New Court");
+    expect(propsOf(findElement(tree, (element) => propsOf(element).id === "court-editor-description") as ReactElement<ElementProps>).id).toBe("court-editor-description");
+    const submitButton = findElement(tree, (element) => propsOf(element).type === "submit");
+    expect(propsOf(submitButton as ReactElement<ElementProps>).form).toBe("court-editor-form");
+    expect(textContent(submitButton as ReactElement<ElementProps>)).toContain("Create Court");
+    expect(textContent(tree)).toContain("Cancel");
+  });
+
+  it("tracks every scalar field against the opening baseline and resets dirty state when reverted", () => {
+    const onDirtyChange = vi.fn();
+    const props = makeProps({
+      initialCourt: { ...editingCourt, operatingDays: [1, 2] },
+      onDirtyChange,
+    });
+    const fieldCases = [
+      ["court-name", "Changed court", editingCourt.name],
+      ["court-description", "Changed description", editingCourt.description],
+      ["court-type", "Outdoor", "Indoor"],
+      ["court-location", "Mandaue City", editingCourt.location],
+      ["court-rate", "400", "350.5"],
+      ["court-opening-time", "09:00", "08:00"],
+      ["court-closing-time", "23:00", "22:00"],
+      ["court-status", "false", "true"],
+    ];
+
+    for (const [fieldId, changedValue, originalValue] of fieldCases) {
+      changeField(hooks, props, fieldId, changedValue);
+      expect(onDirtyChange).toHaveBeenLastCalledWith(true);
+      changeField(hooks, props, fieldId, originalValue);
+      expect(onDirtyChange).toHaveBeenLastCalledWith(false);
     }
-    (close as () => void)();
-    (cancel as () => void)();
-    expect(onCancel).toHaveBeenCalledTimes(2);
+  });
+
+  it("keeps dirty state after client validation errors without saving", async () => {
+    const onDirtyChange = vi.fn();
+    const onSave = vi.fn();
+    const props = makeProps({ onDirtyChange, onSave });
+    changeField(hooks, props, "court-name", "Incomplete court");
+
+    await submit(renderForm(hooks, props));
+
+    expect(onSave).not.toHaveBeenCalled();
+    expect(onDirtyChange).toHaveBeenLastCalledWith(true);
+    expect(textContent(renderForm(hooks, props))).toContain("Description is required.");
+  });
+
+  it("compares amenities and operating days as sets and preserves dirty state after submission errors", async () => {
+    const onDirtyChange = vi.fn();
+    const onSave = vi.fn().mockRejectedValue(new Error("Save failed"));
+    const props = makeProps({
+      initialCourt: { ...editingCourt, operatingDays: [1, 2] },
+      onDirtyChange,
+      onSave,
+    });
+
+    toggleCheckboxByLabel(hooks, props, "Parking");
+    expect(onDirtyChange).toHaveBeenLastCalledWith(true);
+    toggleCheckboxByLabel(hooks, props, "Parking");
+    expect(onDirtyChange).toHaveBeenLastCalledWith(false);
+    toggleCheckboxByLabel(hooks, props, "Monday");
+    expect(onDirtyChange).toHaveBeenLastCalledWith(true);
+    toggleCheckboxByLabel(hooks, props, "Monday");
+    expect(onDirtyChange).toHaveBeenLastCalledWith(false);
+
+    fillValidForm(hooks, props);
+    expect(onDirtyChange).toHaveBeenLastCalledWith(true);
+    await expect(submit(renderForm(hooks, props))).rejects.toThrow("Save failed");
+    expect(onDirtyChange).toHaveBeenLastCalledWith(true);
   });
 });

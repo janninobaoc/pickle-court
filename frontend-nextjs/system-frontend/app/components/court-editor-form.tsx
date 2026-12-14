@@ -3,7 +3,6 @@
 import { useRef, useState, type FormEvent } from "react";
 import type { Court } from "../types/court";
 import { formatTime } from "../lib/booking-utils";
-import Button from "./button";
 
 const amenityOptions = [
   "Parking",
@@ -49,11 +48,9 @@ export type CourtEditorFieldErrors = Partial<Record<keyof CourtFormValues, strin
 type CourtEditorFormProps = {
   initialCourt: Court | null;
   onSave: (changes: CourtChanges) => void | Promise<void>;
-  onCancel: () => void;
+  onDirtyChange?: (isDirty: boolean) => void;
   isSubmitting?: boolean;
   isSubmitLocked?: boolean;
-  submitLockedLabel?: string;
-  submitPendingLabel?: string;
   submissionError?: string | null;
   serverFieldErrors?: CourtEditorFieldErrors;
 };
@@ -114,24 +111,47 @@ function validate(values: CourtFormValues): CourtEditorFieldErrors {
   return errors;
 }
 
+function sameFormValues(left: CourtFormValues, right: CourtFormValues) {
+  const sameSet = <Value extends string | number>(leftValues: Value[], rightValues: Value[]) => {
+    if (leftValues.length !== rightValues.length) return false;
+    const leftSorted = [...leftValues].sort((a, b) => String(a).localeCompare(String(b)));
+    const rightSorted = [...rightValues].sort((a, b) => String(a).localeCompare(String(b)));
+    return leftSorted.every((value, index) => value === rightSorted[index]);
+  };
+
+  return (
+    left.name === right.name &&
+    left.description === right.description &&
+    left.category === right.category &&
+    left.location === right.location &&
+    left.pricePerHour === right.pricePerHour &&
+    left.openingTime === right.openingTime &&
+    left.closingTime === right.closingTime &&
+    left.available === right.available &&
+    sameSet(left.operatingDays, right.operatingDays) &&
+    sameSet(left.amenities, right.amenities)
+  );
+}
+
 export default function CourtEditorForm({
   initialCourt,
   onSave,
-  onCancel,
+  onDirtyChange,
   isSubmitting = false,
   isSubmitLocked = false,
-  submitLockedLabel = "Court saved",
-  submitPendingLabel = "Saving court...",
   submissionError,
   serverFieldErrors = {},
 }: CourtEditorFormProps) {
   const [values, setValues] = useState(() => initialValues(initialCourt));
+  const initialValuesRef = useRef(initialValues(initialCourt));
   const [errors, setErrors] = useState<CourtEditorFieldErrors>({});
   const [clearedServerErrors, setClearedServerErrors] = useState<Partial<Record<keyof CourtFormValues, boolean>>>({});
   const submissionLockRef = useRef(false);
 
   function updateField<Key extends keyof CourtFormValues>(field: Key, value: CourtFormValues[Key]) {
-    setValues((current) => ({ ...current, [field]: value }));
+    const nextValues = { ...values, [field]: value };
+    setValues(nextValues);
+    onDirtyChange?.(!sameFormValues(nextValues, initialValuesRef.current));
     setErrors((current) => ({ ...current, [field]: undefined }));
     setClearedServerErrors((current) => ({ ...current, [field]: true }));
   }
@@ -200,23 +220,7 @@ export default function CourtEditorForm({
   }
 
   return (
-    <section aria-labelledby="court-editor-title" className="rounded-2xl border border-primary/15 bg-white p-5 shadow-soft sm:p-6">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div>
-          <p className="text-xs font-bold uppercase tracking-[0.14em] text-primary">Admin action</p>
-          <h2 id="court-editor-title" className="mt-1 text-xl font-bold text-foreground">{initialCourt ? "Edit Court" : "Add Court"}</h2>
-          <p className="mt-1 text-sm text-muted">
-            {initialCourt
-              ? "Changes are saved to the shared court listings."
-              : "New courts are saved to the shared court listings."}
-          </p>
-        </div>
-        <button type="button" onClick={onCancel} disabled={isSubmitting} className="min-h-10 rounded-lg px-3 text-sm font-semibold text-muted hover:bg-background hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary disabled:cursor-not-allowed disabled:opacity-50">
-          Close form
-        </button>
-      </div>
-
-      <form noValidate onSubmit={handleSubmit} aria-busy={isSubmitting || undefined} className="mt-6 grid gap-4 sm:grid-cols-2">
+      <form id="court-editor-form" noValidate onSubmit={handleSubmit} aria-busy={isSubmitting || undefined} className="grid gap-4 sm:grid-cols-2">
         {submissionError && (
           <p role="alert" className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm font-medium text-red-800 sm:col-span-2">
             {submissionError}
@@ -317,19 +321,6 @@ export default function CourtEditorForm({
           </select>
           {fieldError("available")}
         </div>
-        <div className="flex flex-col gap-3 pt-2 sm:col-span-2 sm:flex-row sm:justify-end">
-          <Button type="button" variant="secondary" onClick={onCancel} disabled={isSubmitting}>Cancel</Button>
-          <Button type="submit" disabled={isSubmitting || isSubmitLocked}>
-            {isSubmitting
-              ? submitPendingLabel
-              : isSubmitLocked
-                ? submitLockedLabel
-                : initialCourt
-                  ? "Save Changes"
-                  : "Add Court"}
-          </Button>
-        </div>
       </form>
-    </section>
   );
 }

@@ -1,11 +1,12 @@
 "use client";
 
 import Link from "next/link";
-import { useMemo, useState, useEffect, useRef } from "react";
+import { useMemo, useState, useEffect, useRef, type MouseEvent } from "react";
 import type { Court } from "../types/court";
 import { formatPeso } from "../lib/booking-utils";
 import Button from "./button";
 import CourtEditorForm from "./court-editor-form";
+import CourtEditorDialog from "./court-editor-dialog";
 import { mapApiCourt, sortOperatingDays } from "../lib/court-mapper";
 import { useAuth } from "@/contexts/auth-context";
 import {
@@ -89,6 +90,7 @@ export default function AdminCourtManagement() {
   const [availabilityFilter, setAvailabilityFilter] = useState<AvailabilityFilter>("All");
   const [editorOpen, setEditorOpen] = useState(false);
   const [editingCourt, setEditingCourt] = useState<Court | null>(null);
+  const [editorDirty, setEditorDirty] = useState(false);
   const [editorKey, setEditorKey] = useState(0);
   const [successMessage, setSuccessMessage] = useState("");
   const [isSavingCourt, setIsSavingCourt] = useState(false);
@@ -99,6 +101,7 @@ export default function AdminCourtManagement() {
   const [refreshCreatedCourtsError, setRefreshCreatedCourtsError] = useState<string | null>(null);
   const [openActionsCourtId, setOpenActionsCourtId] = useState<string | null>(null);
   const actionsMenuRef = useRef<HTMLDivElement | null>(null);
+  const editorTriggerRef = useRef<HTMLElement | null>(null);
   const createInFlightRef = useRef(false);
   const updateInFlightRef = useRef(false);
   const refreshInFlightRef = useRef(false);
@@ -183,9 +186,11 @@ export default function AdminCourtManagement() {
     });
   }, [availabilityFilter, localCourts, search, typeFilter]);
 
-  function openAddForm() {
+  function openAddForm(event?: MouseEvent<HTMLButtonElement>) {
     if (creationOutcomeRef.current !== "idle") return;
+    if (event?.currentTarget) editorTriggerRef.current = event.currentTarget;
     setEditingCourt(null);
+    setEditorDirty(false);
     setEditorKey((key) => key + 1);
     setEditorOpen(true);
     setSuccessMessage("");
@@ -193,14 +198,23 @@ export default function AdminCourtManagement() {
     setSubmissionFieldErrors({});
   }
 
-  function openEditForm(court: Court) {
+  function openEditForm(court: Court, trigger: HTMLButtonElement) {
     if (editorOpen || isSavingCourt || isRefreshingCreatedCourts) return;
+    editorTriggerRef.current = trigger;
     setEditingCourt(court);
+    setEditorDirty(false);
     setEditorKey((key) => key + 1);
     setEditorOpen(true);
     setSuccessMessage("");
     setSubmissionError(null);
     setSubmissionFieldErrors({});
+  }
+
+  function closeEditor() {
+    if (isSavingCourt || isRefreshingCreatedCourts || creationOutcomeRef.current !== "idle") return;
+    setEditorOpen(false);
+    setEditingCourt(null);
+    setEditorDirty(false);
   }
 
   async function refreshCreatedCourtList() {
@@ -225,6 +239,7 @@ export default function AdminCourtManagement() {
       if (outcome === "saved") {
         setEditorOpen(false);
         setEditingCourt(null);
+        setEditorDirty(false);
         setSuccessMessage("Court created successfully.");
       } else {
         setSuccessMessage("Court list refreshed. Check whether the court was created before submitting again.");
@@ -277,6 +292,7 @@ export default function AdminCourtManagement() {
         ));
         setEditorOpen(false);
         setEditingCourt(null);
+        setEditorDirty(false);
         setSuccessMessage("Court updated successfully.");
       } catch (err) {
         if (err instanceof AdminCourtsApiError) {
@@ -367,6 +383,27 @@ export default function AdminCourtManagement() {
     setAvailabilityFilter("All");
   }
 
+  const creationRecoveryNotice = creationOutcome !== "idle" ? (
+    <div role="alert" aria-live="assertive" className="mb-4 flex flex-col gap-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900 sm:flex-row sm:items-center sm:justify-between">
+      <p>
+        {refreshCreatedCourtsError ?? (
+          creationOutcome === "saved"
+            ? "Court saved. Refreshing the court list..."
+            : "The request outcome is unclear. Refresh the court list before deciding whether to submit again."
+        )}
+      </p>
+      <Button
+        type="button"
+        variant="secondary"
+        disabled={isRefreshingCreatedCourts}
+        onClick={() => void refreshCreatedCourtList()}
+        className="shrink-0"
+      >
+        {isRefreshingCreatedCourts ? "Refreshing..." : "Refresh court list"}
+      </Button>
+    </div>
+  ) : null;
+
   return (
     <div className="min-w-0 space-y-5">
       <header className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
@@ -380,6 +417,7 @@ export default function AdminCourtManagement() {
           type="button"
           disabled={isLoading || Boolean(error) || editorOpen || isSavingCourt || isRefreshingCreatedCourts || creationOutcome !== "idle"}
           onClick={openAddForm}
+          data-court-add-trigger
           className="min-h-10 shrink-0 rounded-full px-5 before:mr-2 before:content-['+']"
         >
           Add Court
@@ -390,27 +428,6 @@ export default function AdminCourtManagement() {
         <p role="status" aria-live="polite" className="rounded-xl border border-primary/20 bg-[#f1f7e9] px-4 py-3 text-sm font-medium text-primary">
           {successMessage}
         </p>
-      )}
-
-      {creationOutcome !== "idle" && (
-        <div role="alert" aria-live="assertive" className="flex flex-col gap-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900 sm:flex-row sm:items-center sm:justify-between">
-          <p>
-            {refreshCreatedCourtsError ?? (
-              creationOutcome === "saved"
-                ? "Court saved. Refreshing the court list..."
-                : "The request outcome is unclear. Refresh the court list before deciding whether to submit again."
-            )}
-          </p>
-          <Button
-            type="button"
-            variant="secondary"
-            disabled={isRefreshingCreatedCourts}
-            onClick={() => void refreshCreatedCourtList()}
-            className="shrink-0"
-          >
-            {isRefreshingCreatedCourts ? "Refreshing..." : "Refresh court list"}
-          </Button>
-        </div>
       )}
 
       {isLoading ? (
@@ -486,20 +503,36 @@ export default function AdminCourtManagement() {
             )}
           </section>
 
-          {editorOpen && (
-            <CourtEditorForm
-              key={editorKey}
-              initialCourt={editingCourt}
-              onSave={saveCourt}
-              isSubmitting={isSavingCourt || isRefreshingCreatedCourts}
-              isSubmitLocked={creationOutcome !== "idle"}
-              submitPendingLabel={isRefreshingCreatedCourts ? "Refreshing courts..." : "Saving court..."}
-              submitLockedLabel={creationOutcome === "saved" ? "Court saved" : "Refresh before retrying"}
-              submissionError={submissionError}
-              serverFieldErrors={submissionFieldErrors}
-              onCancel={() => { setEditorOpen(false); setEditingCourt(null); }}
-            />
-          )}
+          <CourtEditorDialog
+            open={editorOpen}
+            dismissalLocked={isSavingCourt || isRefreshingCreatedCourts || creationOutcome !== "idle"}
+            dirty={editorDirty}
+            title={editingCourt ? "Edit Court" : "Add New Court"}
+            description={editingCourt
+              ? "Changes are saved to the shared court listings."
+              : "New courts are saved to the shared court listings."}
+            isSubmitting={isSavingCourt || isRefreshingCreatedCourts}
+            isSubmitLocked={creationOutcome !== "idle"}
+            submitLabel={editingCourt ? "Save Changes" : "Create Court"}
+            submitPendingLabel={isRefreshingCreatedCourts ? "Refreshing courts..." : "Saving court..."}
+            submitLockedLabel={creationOutcome === "saved" ? "Court saved" : "Refresh before retrying"}
+            returnFocusRef={editorTriggerRef}
+            onRequestClose={closeEditor}
+          >
+            {creationRecoveryNotice}
+            {editorOpen && (
+              <CourtEditorForm
+                key={editorKey}
+                initialCourt={editingCourt}
+                onSave={saveCourt}
+                onDirtyChange={setEditorDirty}
+                isSubmitting={isSavingCourt || isRefreshingCreatedCourts}
+                isSubmitLocked={creationOutcome !== "idle"}
+                submissionError={submissionError}
+                serverFieldErrors={submissionFieldErrors}
+              />
+            )}
+          </CourtEditorDialog>
 
           <section aria-label="Courts table" className="overflow-hidden rounded-xl border border-border bg-white">
             {filteredCourts.length ? (
@@ -539,12 +572,12 @@ export default function AdminCourtManagement() {
                               <button
                                 type="button"
                                 disabled={editorOpen || isSavingCourt || isRefreshingCreatedCourts}
-                                onClick={() => openEditForm(court)}
+                                onClick={(event) => openEditForm(court, event.currentTarget)}
                                 className="min-h-9 rounded-md px-2.5 text-xs font-semibold text-primary hover:bg-primary/5 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-primary disabled:cursor-not-allowed disabled:opacity-50"
                               >
                                 Edit
                               </button>
-                              <div ref={isMenuOpen ? actionsMenuRef : null} className="relative">
+                              {/* <div ref={isMenuOpen ? actionsMenuRef : null} className="relative">
                                 <button
                                   type="button"
                                   aria-label={`More actions for ${court.name}`}
@@ -574,7 +607,7 @@ export default function AdminCourtManagement() {
                                     Delete
                                   </button>
                                 </div>
-                              </div>
+                              </div> */}
                             </div>
                           </td>
                         </tr>
@@ -594,7 +627,7 @@ export default function AdminCourtManagement() {
                     Reset filters
                   </button>
                 ) : (
-                  <Button type="button" onClick={openAddForm} className="mt-4">Add court</Button>
+                  <Button type="button" onClick={openAddForm} data-court-add-trigger className="mt-4">Add court</Button>
                 )}
               </div>
             )}
