@@ -24,6 +24,26 @@ export interface DeleteAdminCourtResponse {
     message: string;
 }
 
+export type AdminCourtAvailability = "available" | "unavailable";
+
+export type AdminCourtsQuery = {
+    page?: number;
+    perPage?: number;
+    search?: string;
+    type?: "Indoor" | "Outdoor" | "All";
+    availability?: AdminCourtAvailability | "All";
+};
+
+export type AdminCourtsResult = {
+    courts: ApiCourt[];
+    currentPage: number;
+    perPage: number;
+    total: number;
+    lastPage: number;
+    from: number | null;
+    to: number | null;
+};
+
 function apiEndpoint(path: string): string {
     return `${getApiBaseUrl()}${path.startsWith("/") ? path : `/${path}`}`;
 }
@@ -91,6 +111,48 @@ function isApiCourt(value: unknown): value is ApiCourt {
     );
 }
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+    return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function isPositiveInteger(value: unknown): value is number {
+    return typeof value === "number" && Number.isSafeInteger(value) && value > 0;
+}
+
+function isNullableCount(value: unknown): value is number | null {
+    return value === null || (typeof value === "number" && Number.isSafeInteger(value) && value >= 0);
+}
+
+function parseAdminCourtsResponse(body: unknown): AdminCourtsResult {
+    if (!isRecord(body) || body.status !== 200 || !isRecord(body.data)) {
+        throw new Error("Invalid admin courts response: expected a paginated courts object.");
+    }
+
+    const page = body.data;
+    if (
+        !isPositiveInteger(page.current_page) ||
+        !isPositiveInteger(page.per_page) ||
+        !isPositiveInteger(page.last_page) ||
+        typeof page.total !== "number" || !Number.isSafeInteger(page.total) || page.total < 0 ||
+        !isNullableCount(page.from) ||
+        !isNullableCount(page.to) ||
+        !Array.isArray(page.data) ||
+        !page.data.every(isApiCourt)
+    ) {
+        throw new Error("Invalid admin courts response: pagination metadata or court records are malformed.");
+    }
+
+    return {
+        courts: page.data,
+        currentPage: page.current_page,
+        perPage: page.per_page,
+        total: page.total,
+        lastPage: page.last_page,
+        from: page.from,
+        to: page.to,
+    };
+}
+
 async function getResponseError(
     response: Response,
     fallbackMessage: string,
@@ -113,8 +175,20 @@ async function getResponseError(
     return new AdminCourtsApiError(message, response.status, errors);
 }
 
-export async function getAdminCourts(): Promise<ApiCourt[]> {
-    const response = await authenticatedFetch("/admin/courts", {
+async function getAdminCourtsPage(query: AdminCourtsQuery = {}): Promise<AdminCourtsResult> {
+    const page = query.page ?? 1;
+    const perPage = query.perPage ?? 15;
+    if (!Number.isSafeInteger(page) || page < 1 || !Number.isSafeInteger(perPage) || perPage < 1 || perPage > 100) {
+        throw new AdminCourtsApiError("The requested court page is invalid.", 422);
+    }
+
+    const params = new URLSearchParams({ page: String(page), per_page: String(perPage) });
+    const search = query.search?.trim();
+    if (search) params.set("search", search);
+    if (query.type && query.type !== "All") params.set("type", query.type);
+    if (query.availability && query.availability !== "All") params.set("availability", query.availability);
+
+    const response = await authenticatedFetch(`/admin/courts?${params.toString()}`, {
         method: "GET",
         cache: "no-store",
     });
@@ -126,13 +200,33 @@ export async function getAdminCourts(): Promise<ApiCourt[]> {
         );
     }
 
-    const data: unknown = await response.json();
+    const body: unknown = await response.json().catch(() => null);
 
-    if (!Array.isArray(data)) {
-        throw new Error("Invalid admin courts response: expected an array.");
+    try {
+        return parseAdminCourtsResponse(body);
+    } catch (error) {
+        throw new AdminCourtsApiError(
+            error instanceof Error ? error.message : "Invalid admin courts response.",
+            response.status,
+        );
+    }
+}
+
+export function getAdminCourts(): Promise<ApiCourt[]>;
+export function getAdminCourts(query: AdminCourtsQuery): Promise<AdminCourtsResult>;
+export async function getAdminCourts(
+    query?: AdminCourtsQuery,
+): Promise<ApiCourt[] | AdminCourtsResult> {
+    if (query) return getAdminCourtsPage(query);
+
+    // Preserve the original helper's full-list behavior for the dashboard and booking filters.
+    const firstPage = await getAdminCourtsPage({ page: 1, perPage: 100 });
+    const pages = [firstPage];
+    for (let page = 2; page <= firstPage.lastPage; page += 1) {
+        pages.push(await getAdminCourtsPage({ page, perPage: firstPage.perPage }));
     }
 
-    return data as ApiCourt[];
+    return pages.flatMap((result) => result.courts);
 }
 
 export async function getAdminCourt(id: string | number): Promise<ApiCourt> {

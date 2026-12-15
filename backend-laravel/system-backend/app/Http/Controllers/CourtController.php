@@ -45,19 +45,54 @@ class CourtController extends Controller
 
     public function adminIndex(Request $request)
     {
-        try {
-            $courts = $this->courtService->getAllCourts();
+        $search = $request->query('search');
+        $type = $request->query('type');
+        $availability = $request->query('availability');
 
-            return response()->json(
-                $courts,
-                Response::HTTP_OK
+        $normalizedType = is_string($type)
+            ? match (strtolower(trim($type))) {
+                'indoor' => 'Indoor',
+                'outdoor' => 'Outdoor',
+                default => trim($type),
+            }
+            : $type;
+
+        $request->merge([
+            'search' => is_string($search) && trim($search) !== '' ? trim($search) : null,
+            'type' => $normalizedType,
+            'availability' => is_string($availability) ? strtolower(trim($availability)) : $availability,
+        ]);
+
+        $validated = $request->validate([
+            'page' => ['sometimes', 'integer', 'min:1'],
+            'per_page' => ['sometimes', 'integer', 'min:1', 'max:100'],
+            'search' => ['sometimes', 'nullable', 'string', 'max:255'],
+            'type' => ['sometimes', 'nullable', 'in:Indoor,Outdoor'],
+            'availability' => ['sometimes', 'nullable', 'in:available,unavailable'],
+        ]);
+
+        $perPage = (int) ($validated['per_page'] ?? 15);
+        $page = (int) ($validated['page'] ?? 1);
+
+        try {
+            $courts = $this->courtService->getAllCourts(
+                $perPage,
+                $page,
+                $validated['search'] ?? null,
+                $validated['type'] ?? null,
+                $validated['availability'] ?? null,
             );
+
+            return response()->json([
+                'status' => Response::HTTP_OK,
+                'data' => $courts,
+            ], Response::HTTP_OK);
         } catch (\Throwable $e) {
             report($e);
 
             return response()->json([
-                'message' => 'An unexpected error occurred.'
-            ], 500);
+                'message' => 'Unable to retrieve courts.',
+            ], Response::HTTP_INTERNAL_SERVER_ERROR);
         }
     }
 

@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useMemo, useState, useEffect, useRef, type MouseEvent } from "react";
+import { useState, useEffect, useRef, type MouseEvent } from "react";
 import type { Court } from "../types/court";
 import { formatPeso } from "../lib/booking-utils";
 import Button from "./button";
@@ -14,6 +14,7 @@ import {
   createAdminCourt,
   getAdminCourts,
   updateAdminCourt,
+  type AdminCourtsResult,
 } from "../lib/admin-courts-api";
 import { AuthApiError } from "../lib/auth-api";
 import type { CreateAdminCourtPayload, UpdateAdminCourtPayload } from "../types/court";
@@ -23,6 +24,16 @@ type CourtTypeFilter = "All" | "Indoor" | "Outdoor";
 type AvailabilityFilter = "All" | "Available" | "Unavailable";
 type CourtChanges = Omit<Court, "id">;
 type CreationOutcome = "idle" | "saved" | "unknown";
+type PageItem = number | "left-ellipsis" | "right-ellipsis";
+
+const COURTS_PER_PAGE = 15;
+
+function getPageItems(currentPage: number, lastPage: number): PageItem[] {
+  if (lastPage <= 5) return Array.from({ length: lastPage }, (_, index) => index + 1);
+  if (currentPage <= 3) return [1, 2, 3, "right-ellipsis", lastPage];
+  if (currentPage >= lastPage - 2) return [1, "left-ellipsis", lastPage - 2, lastPage - 1, lastPage];
+  return [1, "left-ellipsis", currentPage - 1, currentPage, currentPage + 1, "right-ellipsis", lastPage];
+}
 
 const apiToEditorField: Record<string, keyof CourtEditorFieldErrors> = {
   name: "name",
@@ -81,11 +92,14 @@ function mapEditorChangesToPayload(changes: CourtChanges): CreateAdminCourtPaylo
 }
 
 export default function AdminCourtManagement() {
-  const [localCourts, setLocalCourts] = useState<Court[]>([]);
+  const [courtPage, setCourtPage] = useState<AdminCourtsResult | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [retryCount, setRetryCount] = useState(0);
+  const [currentPage, setCurrentPage] = useState(1);
   const [search, setSearch] = useState("");
+  const [debouncedSearch, setDebouncedSearch] = useState("");
+  const [searchRevision, setSearchRevision] = useState(0);
   const [typeFilter, setTypeFilter] = useState<CourtTypeFilter>("All");
   const [availabilityFilter, setAvailabilityFilter] = useState<AvailabilityFilter>("All");
   const [editorOpen, setEditorOpen] = useState(false);
@@ -106,21 +120,47 @@ export default function AdminCourtManagement() {
   const updateInFlightRef = useRef(false);
   const refreshInFlightRef = useRef(false);
   const creationOutcomeRef = useRef<CreationOutcome>("idle");
+  const pendingCreationNameRef = useRef<string | null>(null);
+  const requestSequenceRef = useRef(0);
+  const searchPendingRef = useRef(false);
+  const debouncedSearchRef = useRef("");
+  const skipNextLoadRef = useRef(false);
   const { refreshUser } = useAuth();
 
   useEffect(() => {
     let cancelled = false;
+    if (skipNextLoadRef.current) {
+      skipNextLoadRef.current = false;
+      return () => { cancelled = true; };
+    }
+    if (searchPendingRef.current) return () => { cancelled = true; };
+    const requestSequence = ++requestSequenceRef.current;
+    let correctingPage = false;
 
     async function loadCourts() {
       try {
-        const apiCourts = await getAdminCourts();
-        const mappedCourts = apiCourts.map(mapApiCourt);
+        const result = await getAdminCourts({
+          page: currentPage,
+          perPage: COURTS_PER_PAGE,
+          search: debouncedSearch,
+          type: typeFilter,
+          availability: availabilityFilter === "All"
+            ? "All"
+            : availabilityFilter.toLocaleLowerCase() as "available" | "unavailable",
+        });
+        result.courts.forEach(mapApiCourt);
+        if (cancelled || requestSequence !== requestSequenceRef.current) return;
 
-        if (!cancelled) {
-          setLocalCourts(mappedCourts);
+        if (result.currentPage > result.lastPage) {
+          correctingPage = true;
+          setCurrentPage(result.lastPage);
+          return;
         }
+
+        setCourtPage(result);
+        setError(null);
       } catch (err) {
-        if (cancelled) return;
+        if (cancelled || requestSequence !== requestSequenceRef.current) return;
 
         if (err instanceof AdminCourtsApiError) {
           if (err.status === 401) {
@@ -141,7 +181,7 @@ export default function AdminCourtManagement() {
             : "Failed to load courts."
         );
       } finally {
-        if (!cancelled) {
+        if (!correctingPage && !cancelled && requestSequence === requestSequenceRef.current) {
           setIsLoading(false);
         }
       }
@@ -152,7 +192,21 @@ export default function AdminCourtManagement() {
     return () => {
       cancelled = true;
     };
-  }, [retryCount, refreshUser]);
+  }, [availabilityFilter, currentPage, debouncedSearch, refreshUser, retryCount, searchRevision, typeFilter]);
+
+  useEffect(() => {
+    if (!searchPendingRef.current && search === debouncedSearchRef.current) return;
+
+    const timeout = window.setTimeout(() => {
+      const normalizedSearch = search.trim();
+      searchPendingRef.current = false;
+      debouncedSearchRef.current = normalizedSearch;
+      setDebouncedSearch(normalizedSearch);
+      setSearchRevision((revision) => revision + 1);
+    }, 300);
+
+    return () => window.clearTimeout(timeout);
+  }, [search]);
 
   useEffect(() => {
     if (!openActionsCourtId) return;
@@ -176,15 +230,17 @@ export default function AdminCourtManagement() {
     };
   }, [openActionsCourtId]);
 
-  const filteredCourts = useMemo(() => {
-    const query = search.trim().toLocaleLowerCase();
-    return localCourts.filter((court) => {
-      const matchesQuery = !query || court.name.toLocaleLowerCase().includes(query) || court.location.toLocaleLowerCase().includes(query);
-      const matchesType = typeFilter === "All" || court.category === typeFilter;
-      const matchesAvailability = availabilityFilter === "All" || court.available === (availabilityFilter === "Available");
-      return matchesQuery && matchesType && matchesAvailability;
-    });
-  }, [availabilityFilter, localCourts, search, typeFilter]);
+  const courts = courtPage?.courts.map(mapApiCourt) ?? [];
+  const totalCourts = courtPage?.total ?? 0;
+  const lastPage = courtPage?.lastPage ?? 1;
+  const pageItems = getPageItems(courtPage?.currentPage ?? currentPage, lastPage);
+  const filtersActive = Boolean(search.trim() || typeFilter !== "All" || availabilityFilter !== "All");
+
+  function startListRequest() {
+    requestSequenceRef.current += 1;
+    setIsLoading(true);
+    setError(null);
+  }
 
   function openAddForm(event?: MouseEvent<HTMLButtonElement>) {
     if (creationOutcomeRef.current !== "idle") return;
@@ -225,15 +281,44 @@ export default function AdminCourtManagement() {
     setRefreshCreatedCourtsError(null);
 
     try {
-      const apiCourts = await getAdminCourts();
-      setLocalCourts(apiCourts.map(mapApiCourt));
-      resetFilters();
-
       const outcome = creationOutcomeRef.current;
+      let targetPage = 1;
+      let matchingCourtFound = false;
+
+      if (outcome === "unknown") {
+        const allCourts = await getAdminCourts();
+        const pendingName = pendingCreationNameRef.current?.trim().toLocaleLowerCase();
+        const matchingIndex = pendingName
+          ? allCourts.findIndex((court) => court.name.trim().toLocaleLowerCase() === pendingName)
+          : -1;
+        matchingCourtFound = matchingIndex >= 0;
+        if (matchingCourtFound) targetPage = Math.floor(matchingIndex / COURTS_PER_PAGE) + 1;
+      }
+
+      const requestSequence = ++requestSequenceRef.current;
+      const result = await getAdminCourts({ page: targetPage, perPage: COURTS_PER_PAGE });
+      result.courts.forEach(mapApiCourt);
+      if (requestSequence !== requestSequenceRef.current) return;
+
+      skipNextLoadRef.current = true;
+      setCourtPage(result);
+      setSearch("");
+      setDebouncedSearch("");
+      debouncedSearchRef.current = "";
+      searchPendingRef.current = false;
+      setSearchRevision((revision) => revision + 1);
+      setTypeFilter("All");
+      setAvailabilityFilter("All");
+      setCurrentPage(targetPage);
+
       creationOutcomeRef.current = "idle";
       setCreationOutcome("idle");
       setRefreshCreatedCourtsError(null);
-      setSubmissionError(null);
+      setSubmissionError(
+        outcome === "unknown" && matchingCourtFound
+          ? "A court with this name exists in the complete list. Review it before submitting again."
+          : null,
+      );
       setSubmissionFieldErrors({});
 
       if (outcome === "saved") {
@@ -242,7 +327,11 @@ export default function AdminCourtManagement() {
         setEditorDirty(false);
         setSuccessMessage("Court created successfully.");
       } else {
-        setSuccessMessage("Court list refreshed. Check whether the court was created before submitting again.");
+        setSuccessMessage(
+          matchingCourtFound
+            ? "A court with this name was found after checking the complete list. Review it before submitting again."
+            : "The complete court list was checked. Review it before submitting again.",
+        );
       }
     } catch (err) {
       const courtWasSaved = creationOutcomeRef.current === "saved";
@@ -286,14 +375,13 @@ export default function AdminCourtManagement() {
 
       try {
         const response = await updateAdminCourt(editingCourt.id, payload);
-        const updatedCourt = mapApiCourt(response.data);
-        setLocalCourts((current) => current.map((court) =>
-          court.id === editingCourt.id ? updatedCourt : court,
-        ));
+        mapApiCourt(response.data);
         setEditorOpen(false);
         setEditingCourt(null);
         setEditorDirty(false);
         setSuccessMessage("Court updated successfully.");
+        setIsLoading(true);
+        setRetryCount((count) => count + 1);
       } catch (err) {
         if (err instanceof AdminCourtsApiError) {
           if (err.status === 401) {
@@ -339,6 +427,7 @@ export default function AdminCourtManagement() {
     setSuccessMessage("");
 
     const payload: CreateAdminCourtPayload = mapEditorChangesToPayload(changes);
+    pendingCreationNameRef.current = payload.name;
 
     try {
       await createAdminCourt(payload);
@@ -378,9 +467,45 @@ export default function AdminCourtManagement() {
   }
 
   function resetFilters() {
-    setSearch("");
+    startListRequest();
+    setCurrentPage(1);
+    if (search) {
+      searchPendingRef.current = true;
+      setSearch("");
+    } else {
+      searchPendingRef.current = false;
+      debouncedSearchRef.current = "";
+      setDebouncedSearch("");
+      setSearchRevision((revision) => revision + 1);
+    }
     setTypeFilter("All");
     setAvailabilityFilter("All");
+  }
+
+  function changePage(nextPage: number) {
+    const resolvedCurrentPage = courtPage?.currentPage ?? currentPage;
+    if (nextPage < 1 || nextPage > lastPage || nextPage === resolvedCurrentPage || isLoading) return;
+    startListRequest();
+    setCurrentPage(nextPage);
+  }
+
+  function changeSearch(value: string) {
+    startListRequest();
+    searchPendingRef.current = true;
+    setSearch(value);
+    if (currentPage !== 1) setCurrentPage(1);
+  }
+
+  function changeTypeFilter(value: CourtTypeFilter) {
+    startListRequest();
+    setCurrentPage(1);
+    setTypeFilter(value);
+  }
+
+  function changeAvailabilityFilter(value: AvailabilityFilter) {
+    startListRequest();
+    setCurrentPage(1);
+    setAvailabilityFilter(value);
   }
 
   const creationRecoveryNotice = creationOutcome !== "idle" ? (
@@ -430,7 +555,7 @@ export default function AdminCourtManagement() {
         </p>
       )}
 
-      {isLoading ? (
+      {isLoading && !courtPage ? (
         <section aria-label="Loading courts" className="overflow-hidden rounded-xl border border-border bg-white p-3 sm:p-4">
           <p className="sr-only">Loading courts...</p>
           <div className="mb-3 h-9 animate-pulse rounded-lg bg-[#f0f4f1]" />
@@ -475,14 +600,14 @@ export default function AdminCourtManagement() {
                 id="admin-court-search"
                 type="search"
                 value={search}
-                onChange={(event) => setSearch(event.target.value)}
+                onChange={(event) => changeSearch(event.target.value)}
                 placeholder="Search courts..."
                 className="min-h-10 w-full rounded-lg border border-border bg-white py-2 pl-10 pr-3 text-sm text-foreground outline-none placeholder:text-muted/70 transition focus-visible:border-primary focus-visible:ring-2 focus-visible:ring-primary/15"
               />
             </div>
             <div>
               <label htmlFor="admin-court-type" className="sr-only">Court type</label>
-              <select id="admin-court-type" value={typeFilter} onChange={(event) => setTypeFilter(event.target.value as CourtTypeFilter)} className="min-h-10 w-full rounded-lg border border-border bg-[#f8faf7] px-3 text-sm text-foreground outline-none focus-visible:border-primary focus-visible:ring-2 focus-visible:ring-primary/15">
+              <select id="admin-court-type" value={typeFilter} onChange={(event) => changeTypeFilter(event.target.value as CourtTypeFilter)} className="min-h-10 w-full rounded-lg border border-border bg-[#f8faf7] px-3 text-sm text-foreground outline-none focus-visible:border-primary focus-visible:ring-2 focus-visible:ring-primary/15">
                 <option value="All">All court types</option>
                 <option value="Indoor">Indoor</option>
                 <option value="Outdoor">Outdoor</option>
@@ -490,7 +615,7 @@ export default function AdminCourtManagement() {
             </div>
             <div>
               <label htmlFor="admin-court-availability" className="sr-only">Availability</label>
-              <select id="admin-court-availability" value={availabilityFilter} onChange={(event) => setAvailabilityFilter(event.target.value as AvailabilityFilter)} className="min-h-10 w-full rounded-lg border border-border bg-[#f8faf7] px-3 text-sm text-foreground outline-none focus-visible:border-primary focus-visible:ring-2 focus-visible:ring-primary/15">
+              <select id="admin-court-availability" value={availabilityFilter} onChange={(event) => changeAvailabilityFilter(event.target.value as AvailabilityFilter)} className="min-h-10 w-full rounded-lg border border-border bg-[#f8faf7] px-3 text-sm text-foreground outline-none focus-visible:border-primary focus-visible:ring-2 focus-visible:ring-primary/15">
                 <option value="All">Any availability</option>
                 <option value="Available">Available</option>
                 <option value="Unavailable">Unavailable</option>
@@ -534,8 +659,21 @@ export default function AdminCourtManagement() {
             )}
           </CourtEditorDialog>
 
-          <section aria-label="Courts table" className="overflow-hidden rounded-xl border border-border bg-white">
-            {filteredCourts.length ? (
+          <section aria-label="Courts table" aria-busy={isLoading} className="overflow-hidden rounded-xl border border-border bg-white">
+            {isLoading ? (
+              <div role="status" aria-label="Loading courts" className="animate-pulse p-3 sm:p-4">
+                <span className="sr-only">Loading courts...</span>
+                <div className="mb-3 h-8 rounded-lg bg-[#f1f4f1]" />
+                {Array.from({ length: COURTS_PER_PAGE }, (_, index) => (
+                  <div key={index} aria-hidden="true" className="flex h-11 items-center gap-4 border-b border-border px-3">
+                    <span className="h-2.5 w-16 rounded bg-[#e9efeb]" />
+                    <span className="h-2.5 w-24 rounded bg-[#e9efeb]" />
+                    <span className="h-2.5 w-20 rounded bg-[#e9efeb]" />
+                    <span className="h-2.5 w-28 rounded bg-[#e9efeb]" />
+                  </div>
+                ))}
+              </div>
+            ) : courts.length ? (
               <div className="max-w-full overflow-x-auto p-2.5 sm:p-3">
                 <table className="w-full min-w-[48rem] border-collapse text-left text-sm">
                   <caption className="sr-only">Court list with type, hourly rate, availability, operating hours, and actions</caption>
@@ -550,7 +688,7 @@ export default function AdminCourtManagement() {
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-border">
-                    {filteredCourts.map((court) => {
+                    {courts.map((court) => {
                       const isMenuOpen = openActionsCourtId === court.id;
 
                       return (
@@ -618,11 +756,11 @@ export default function AdminCourtManagement() {
               </div>
             ) : (
               <div className="px-5 py-12 text-center">
-                <h2 className="text-lg font-bold text-foreground">{localCourts.length ? "No courts match these filters" : "No courts yet"}</h2>
+                <h2 className="text-lg font-bold text-foreground">{filtersActive ? "No courts match these filters" : "No courts yet"}</h2>
                 <p className="mt-2 text-sm text-muted">
-                  {localCourts.length ? "Try another search or update your filters." : "Add a court to start managing your facility inventory."}
+                  {filtersActive ? "Try another search or update your filters." : "Add a court to start managing your facility inventory."}
                 </p>
-                {localCourts.length ? (
+                {filtersActive ? (
                   <button type="button" onClick={resetFilters} className="mt-4 min-h-9 rounded-lg px-3 text-sm font-semibold text-primary hover:bg-primary/5 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary">
                     Reset filters
                   </button>
@@ -631,8 +769,45 @@ export default function AdminCourtManagement() {
                 )}
               </div>
             )}
-            <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border px-4 py-3 text-xs text-muted sm:px-5">
-              <p aria-live="polite">Showing {filteredCourts.length} of {localCourts.length} courts</p>
+            <div className="flex flex-col gap-3 border-t border-border px-4 py-3 text-xs text-muted sm:flex-row sm:items-center sm:justify-between sm:px-5">
+              <p aria-live="polite">
+                {isLoading
+                  ? "Loading courts..."
+                  : `Showing ${courtPage?.from ?? 0}–${courtPage?.to ?? 0} of ${totalCourts} courts`}
+              </p>
+              <nav aria-label="Court pagination" className="flex items-center gap-1 self-end sm:self-auto">
+                <button
+                  type="button"
+                  aria-label="Previous page"
+                  onClick={() => changePage((courtPage?.currentPage ?? currentPage) - 1)}
+                  disabled={isLoading || (courtPage?.currentPage ?? currentPage) <= 1}
+                  className="grid size-8 place-items-center rounded-lg text-primary hover:bg-primary/5 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-primary disabled:cursor-not-allowed disabled:opacity-40"
+                >
+                  ‹
+                </button>
+                {pageItems.map((item, index) => typeof item === "number" ? (
+                  <button
+                    key={item}
+                    type="button"
+                    aria-label={`Page ${item}`}
+                    aria-current={item === (courtPage?.currentPage ?? currentPage) ? "page" : undefined}
+                    onClick={() => changePage(item)}
+                    disabled={isLoading}
+                    className={`grid size-8 place-items-center rounded-lg text-[10px] focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-primary disabled:cursor-wait ${item === (courtPage?.currentPage ?? currentPage) ? "bg-[#e6f0e9] font-semibold text-primary" : "text-foreground hover:bg-primary/5"}`}
+                  >
+                    {item}
+                  </button>
+                ) : <span key={`${item}-${index}`} aria-hidden="true" className="px-1 text-xs text-muted">…</span>)}
+                <button
+                  type="button"
+                  aria-label="Next page"
+                  onClick={() => changePage((courtPage?.currentPage ?? currentPage) + 1)}
+                  disabled={isLoading || (courtPage?.currentPage ?? currentPage) >= lastPage}
+                  className="grid size-8 place-items-center rounded-lg text-primary hover:bg-primary/5 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-primary disabled:cursor-not-allowed disabled:opacity-40"
+                >
+                  ›
+                </button>
+              </nav>
             </div>
           </section>
         </>

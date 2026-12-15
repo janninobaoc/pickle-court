@@ -56,7 +56,22 @@ vi.mock("../app/lib/admin-courts-api", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../app/lib/admin-courts-api")>();
   return {
     ...actual,
-    getAdminCourts: (...args: unknown[]) => harness.getAdminCourts(...args),
+    getAdminCourts: (...args: unknown[]) => {
+      const result = harness.getAdminCourts(...args);
+      if (args.length === 0) return result;
+      return Promise.resolve(result).then((value: unknown) => {
+        if (!Array.isArray(value)) return value;
+        return {
+          courts: value,
+          currentPage: 1,
+          perPage: 15,
+          total: value.length,
+          lastPage: 1,
+          from: value.length ? 1 : null,
+          to: value.length || null,
+        };
+      });
+    },
     createAdminCourt: (...args: unknown[]) => harness.createAdminCourt(...args),
     updateAdminCourt: (...args: unknown[]) => harness.updateAdminCourt(...args),
   };
@@ -213,6 +228,7 @@ async function loadCourts(hooks: HookHarness) {
   const effect = hooks.effects[0];
   if (!effect) throw new Error("Expected the court loading effect.");
   effect();
+  await flushPromises();
   return tree;
 }
 
@@ -450,6 +466,84 @@ describe("Admin Court Management creation workflow", () => {
     expect(textContent(loadedTree)).toContain("Cebu City");
   });
 
+  it("requests server-side pages and resets to page one when a filter changes", async () => {
+    harness.getAdminCourts
+      .mockResolvedValueOnce({
+        courts: [initialApiCourt],
+        currentPage: 1,
+        perPage: 15,
+        total: 21,
+        lastPage: 2,
+        from: 1,
+        to: 15,
+      })
+      .mockResolvedValueOnce({
+        courts: [createdApiCourt],
+        currentPage: 2,
+        perPage: 15,
+        total: 21,
+        lastPage: 2,
+        from: 16,
+        to: 21,
+      })
+      .mockResolvedValueOnce({
+        courts: [createdApiCourt],
+        currentPage: 1,
+        perPage: 15,
+        total: 1,
+        lastPage: 1,
+        from: 1,
+        to: 1,
+      });
+
+    await loadCourts(managementHooks);
+    let tree = renderManagement(managementHooks);
+    expect(textContent(tree)).toContain("Showing 1–15 of 21 courts");
+
+    const nextPage = findElement(
+      tree,
+      (element) => element.type === "button" && propsOf(element)["aria-label"] === "Next page",
+    );
+    createButtonClick(nextPage)();
+    tree = renderManagement(managementHooks);
+    const pageEffect = managementHooks.effects[0];
+    if (!pageEffect) throw new Error("Expected the selected page request effect.");
+    pageEffect();
+    await flushPromises();
+    tree = renderManagement(managementHooks);
+    expect(textContent(tree)).toContain("New Harbor Court");
+    expect(textContent(tree)).toContain("Showing 16–21 of 21 courts");
+    expect(harness.getAdminCourts).toHaveBeenLastCalledWith({
+      page: 2,
+      perPage: 15,
+      search: "",
+      type: "All",
+      availability: "All",
+    });
+
+    const typeFilter = findElement(
+      tree,
+      (element) => propsOf(element).id === "admin-court-type",
+    );
+    const onChange = propsOf(typeFilter as ReactElement<ElementProps>).onChange;
+    if (typeof onChange !== "function") throw new Error("Expected the court type filter handler.");
+    (onChange as (event: { target: { value: string } }) => void)({ target: { value: "Outdoor" } });
+    renderManagement(managementHooks);
+    const filterEffect = managementHooks.effects[0];
+    if (!filterEffect) throw new Error("Expected the filtered court request effect.");
+    filterEffect();
+    await flushPromises();
+    tree = renderManagement(managementHooks);
+    expect(textContent(tree)).toContain("Showing 1–1 of 1 courts");
+    expect(harness.getAdminCourts).toHaveBeenLastCalledWith({
+      page: 1,
+      perPage: 15,
+      search: "",
+      type: "Outdoor",
+      availability: "All",
+    });
+  });
+
   it("shows an initial GET error and retries the list without creating a court", async () => {
     harness.getAdminCourts
       .mockRejectedValueOnce(new Error("Court service unavailable"));
@@ -565,6 +659,7 @@ describe("Admin Court Management creation workflow", () => {
     changeEditorValue(editorHooks, props, "court-opening-time", "09:00");
     changeEditorValue(editorHooks, props, "court-closing-time", "23:00");
     changeEditorValue(editorHooks, props, "court-status", "false");
+    harness.getAdminCourts.mockResolvedValueOnce([updatedApiCourt, createdApiCourt]);
 
     await submitEditorForm(editorHooks, props);
 
@@ -583,6 +678,11 @@ describe("Admin Court Management creation workflow", () => {
     expect(harness.updateAdminCourt).toHaveBeenCalledTimes(1);
     expect(harness.updateAdminCourt).toHaveBeenCalledWith("17", expectedPayload);
 
+    renderManagement(managementHooks);
+    const reloadEffect = managementHooks.effects[0];
+    if (!reloadEffect) throw new Error("Expected the court refresh effect after update.");
+    reloadEffect();
+    await flushPromises();
     const tree = renderManagement(managementHooks);
     expect(findElement(tree, (element) => element.type === CourtEditorForm)).toBeUndefined();
     expect(textContent(tree)).toContain("Court updated successfully.");
@@ -591,7 +691,7 @@ describe("Admin Court Management creation workflow", () => {
     expect(textContent(tree)).toContain("Mandaue City");
     expect(textContent(tree)).toContain("New Harbor Court");
     expect(textContent(tree)).toContain("2 courts");
-    expect(harness.getAdminCourts).toHaveBeenCalledTimes(1);
+    expect(harness.getAdminCourts).toHaveBeenCalledTimes(2);
     expect(harness.createAdminCourt).not.toHaveBeenCalled();
   });
 
@@ -906,6 +1006,33 @@ describe("Admin Court Management creation workflow", () => {
     await (propsOf(editor as ReactElement<ElementProps>).onSave as (
       changes: Omit<Court, "id">,
     ) => Promise<void>)(validChanges);
+    expect(harness.createAdminCourt).toHaveBeenCalledTimes(1);
+  });
+
+  it("checks the complete court list before unlocking an uncertain create retry", async () => {
+    harness.createAdminCourt.mockRejectedValueOnce(new TypeError("Network unavailable"));
+    await loadCourts(managementHooks);
+    const { props } = await openCreationEditor(managementHooks);
+    await (props.onSave as (changes: Omit<Court, "id">) => Promise<void>)(validChanges);
+
+    harness.getAdminCourts
+      .mockResolvedValueOnce([initialApiCourt, createdApiCourt])
+      .mockResolvedValueOnce([initialApiCourt, createdApiCourt]);
+    const pendingTree = renderManagement(managementHooks);
+    const refreshButton = findButton(pendingTree, "Refresh court list");
+    createButtonClick(refreshButton)();
+    await flushPromises();
+
+    const recoveredTree = renderManagement(managementHooks);
+    const editor = findElement(recoveredTree, (element) => element.type === CourtEditorForm);
+    expect(textContent(recoveredTree)).toContain("A court with this name was found after checking the complete list.");
+    expect(propsOf(editor as ReactElement<ElementProps>).isSubmitLocked).toBe(false);
+    expect(propsOf(editor as ReactElement<ElementProps>).submissionError).toContain(
+      "A court with this name exists in the complete list.",
+    );
+    expect(harness.getAdminCourts).toHaveBeenCalledTimes(3);
+    expect(harness.getAdminCourts.mock.calls[1]).toEqual([]);
+    expect(harness.getAdminCourts).toHaveBeenLastCalledWith({ page: 1, perPage: 15 });
     expect(harness.createAdminCourt).toHaveBeenCalledTimes(1);
   });
 

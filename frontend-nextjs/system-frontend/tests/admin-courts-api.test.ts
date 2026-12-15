@@ -43,6 +43,22 @@ const court: ApiCourt = {
     updated_at: null,
 };
 
+function paginatedCourts(courts: ApiCourt[], overrides: Record<string, unknown> = {}) {
+    return {
+        status: 200,
+        data: {
+            current_page: 1,
+            last_page: 1,
+            per_page: 15,
+            from: courts.length ? 1 : null,
+            to: courts.length || null,
+            total: courts.length,
+            data: courts,
+            ...overrides,
+        },
+    };
+}
+
 function jsonResponse(body: unknown, status = 200): Response {
     return new Response(JSON.stringify(body), {
         status,
@@ -98,22 +114,81 @@ describe("admin courts API helper", () => {
     }
 
     it("lists courts with a bearer token and normalizes the API prefix once", async () => {
-        fetchMock.mockResolvedValueOnce(jsonResponse([court]));
+        fetchMock.mockResolvedValueOnce(jsonResponse(paginatedCourts([court], { per_page: 100 })));
 
         await expect(getAdminCourts()).resolves.toEqual([court]);
 
-        expectBearerRequest("http://localhost:8000/api/admin/courts", "GET");
+        expectBearerRequest("http://localhost:8000/api/admin/courts?page=1&per_page=100", "GET");
         expect(fetchMock.mock.calls[0][1]).toMatchObject({ cache: "no-store" });
     });
 
-    it("accepts an empty court list and rejects an object instead of an array", async () => {
-        fetchMock.mockResolvedValueOnce(jsonResponse([]));
+    it("accepts an empty paginated result and rejects malformed paginator data", async () => {
+        fetchMock.mockResolvedValueOnce(jsonResponse(paginatedCourts([] , { per_page: 100 })));
         await expect(getAdminCourts()).resolves.toEqual([]);
 
-        fetchMock.mockResolvedValueOnce(jsonResponse({ data: [court] }));
+        fetchMock.mockResolvedValueOnce(jsonResponse({ status: 200, data: [court] }));
         await expect(getAdminCourts()).rejects.toThrow(
-            "Invalid admin courts response: expected an array.",
+            "Invalid admin courts response: expected a paginated courts object.",
         );
+    });
+
+    it("requests a filtered court page and parses the paginator metadata", async () => {
+        fetchMock.mockResolvedValueOnce(jsonResponse(paginatedCourts([court], {
+            current_page: 2,
+            per_page: 15,
+            last_page: 4,
+            from: 16,
+            to: 16,
+            total: 52,
+        })));
+
+        await expect(getAdminCourts({
+            page: 2,
+            perPage: 15,
+            search: "  Cebu  ",
+            type: "Indoor",
+            availability: "unavailable",
+        })).resolves.toEqual({
+            courts: [court],
+            currentPage: 2,
+            perPage: 15,
+            total: 52,
+            lastPage: 4,
+            from: 16,
+            to: 16,
+        });
+
+        expectBearerRequest(
+            "http://localhost:8000/api/admin/courts?page=2&per_page=15&search=Cebu&type=Indoor&availability=unavailable",
+            "GET",
+        );
+    });
+
+    it("omits blank search and All filters from the query string", async () => {
+        fetchMock.mockResolvedValueOnce(jsonResponse(paginatedCourts([court])));
+
+        await getAdminCourts({ search: "  ", type: "All", availability: "All" });
+
+        expectBearerRequest("http://localhost:8000/api/admin/courts?page=1&per_page=15", "GET");
+    });
+
+    it("loads all pages for legacy callers that require the complete court list", async () => {
+        fetchMock
+            .mockResolvedValueOnce(jsonResponse(paginatedCourts([court], { per_page: 100, last_page: 2, total: 101 })))
+            .mockResolvedValueOnce(jsonResponse(paginatedCourts([{ ...court, id: 18 }], {
+                current_page: 2,
+                per_page: 100,
+                last_page: 2,
+                from: 101,
+                to: 101,
+                total: 101,
+            })));
+
+        await expect(getAdminCourts()).resolves.toEqual([court, { ...court, id: 18 }]);
+        expect(fetchMock.mock.calls.map(([url]) => String(url))).toEqual([
+            "http://localhost:8000/api/admin/courts?page=1&per_page=100",
+            "http://localhost:8000/api/admin/courts?page=2&per_page=100",
+        ]);
     });
 
     it("retrieves court details with a bearer token", async () => {
@@ -295,18 +370,17 @@ describe("admin courts API helper", () => {
         });
     });
 
-    it("rejects a missing API base URL without making a request", async () => {
+    it("uses the configured local API fallback when the explicit base URL is unset", async () => {
         vi.stubEnv("NEXT_PUBLIC_API_BASE_URL", undefined);
+        fetchMock.mockResolvedValueOnce(jsonResponse(paginatedCourts([court], { per_page: 100 })));
 
-        await expect(getAdminCourts()).rejects.toThrow(
-            "API base URL is not defined in environment variables.",
-        );
-        expect(fetchMock).not.toHaveBeenCalled();
+        await expect(getAdminCourts()).resolves.toEqual([court]);
+        expect(fetchMock.mock.calls[0][0]).toBe("http://localhost:8000/api/admin/courts?page=1&per_page=100");
     });
 
     it("does not request a CSRF cookie for any protected operation", async () => {
         fetchMock
-            .mockResolvedValueOnce(jsonResponse([court]))
+            .mockResolvedValueOnce(jsonResponse(paginatedCourts([court], { per_page: 100 })))
             .mockResolvedValueOnce(jsonResponse(court))
             .mockResolvedValueOnce(jsonResponse({ status: 200, message: "Created" }, 201))
             .mockResolvedValueOnce(jsonResponse({ status: 200, message: "Updated", data: court }))
