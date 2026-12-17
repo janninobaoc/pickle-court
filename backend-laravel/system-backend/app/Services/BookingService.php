@@ -4,6 +4,7 @@ namespace App\Services;
 
 use App\Models\Booking;
 use App\Models\Court;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 
@@ -14,13 +15,76 @@ class BookingService
         return Booking::with(['user', 'court'])->where('user_id', $userId)->get();
     }
 
-    public function getAllBookings(int $perPage = 15)
+    public function getAllBookings(int $perPage = 15, array $filters = [], ?int $page = null)
     {
-        return Booking::query()
+        $query = Booking::query()
             ->with(['user:id,name,email', 'court'])
             ->orderByDesc('created_at')
-            ->orderByDesc('id')
-            ->paginate($perPage);
+            ->orderByDesc('id');
+
+        if (isset($filters['status'])) {
+            $query->where('bookings.status', $filters['status']);
+        }
+
+        if (isset($filters['court_id'])) {
+            $query->where('bookings.court_id', $filters['court_id']);
+        }
+
+        if (isset($filters['from_date'])) {
+            $query->where('bookings.booking_date', '>=', $filters['from_date']);
+        }
+
+        if (isset($filters['to_date'])) {
+            $query->where('bookings.booking_date', '<=', $filters['to_date']);
+        }
+
+        if (isset($filters['search']) && $filters['search'] !== '') {
+            $search = mb_strtolower($filters['search'], 'UTF-8');
+            $escapedSearch = str_replace(['!', '%', '_'], ['!!', '!%', '!_'], $search);
+            $searchPattern = '%' . $escapedSearch . '%';
+
+            $booking = $query->getModel();
+            $grammar = $booking->getConnection()->getQueryGrammar();
+            $idColumn = $grammar->wrap($booking->qualifyColumn($booking->getKeyName()));
+
+            $query->where(function (Builder $searchQuery) use ($searchPattern, $idColumn) {
+                $searchQuery
+                    ->whereRaw("LOWER(CAST({$idColumn} AS CHAR)) LIKE ? ESCAPE '!'",
+                        [$searchPattern])
+                    ->orWhereRaw(
+                        "LOWER(CONCAT('BK-', CAST({$idColumn} AS CHAR))) LIKE ? ESCAPE '!'",
+                        [$searchPattern]
+                    )
+                    ->orWhereHas('user', function (Builder $userQuery) use ($searchPattern) {
+                        $user = $userQuery->getModel();
+                        $grammar = $user->getConnection()->getQueryGrammar();
+                        $nameColumn = $grammar->wrap($user->qualifyColumn('name'));
+                        $emailColumn = $grammar->wrap($user->qualifyColumn('email'));
+
+                        $userQuery->where(function (Builder $userSearch) use (
+                            $nameColumn,
+                            $emailColumn,
+                            $searchPattern
+                        ) {
+                            $userSearch
+                                ->whereRaw("LOWER({$nameColumn}) LIKE ? ESCAPE '!'",
+                                    [$searchPattern])
+                                ->orWhereRaw("LOWER({$emailColumn}) LIKE ? ESCAPE '!'",
+                                    [$searchPattern]);
+                        });
+                    })
+                    ->orWhereHas('court', function (Builder $courtQuery) use ($searchPattern) {
+                        $court = $courtQuery->getModel();
+                        $grammar = $court->getConnection()->getQueryGrammar();
+                        $nameColumn = $grammar->wrap($court->qualifyColumn('name'));
+
+                        $courtQuery->whereRaw("LOWER({$nameColumn}) LIKE ? ESCAPE '!'",
+                            [$searchPattern]);
+                    });
+            });
+        }
+
+        return $query->paginate($perPage, ['*'], 'page', $page);
     }
 
     public function getBookingById(int $id, int $userId)

@@ -1,10 +1,10 @@
 <?php
 
+use App\Http\Controllers\AdminDashboardController;
 use App\Http\Controllers\AuthController;
-use App\Http\Controllers\CourtController;
 use App\Http\Controllers\BookingController;
+use App\Http\Controllers\CourtController;
 use Illuminate\Support\Facades\Route;
-
 
 Route::prefix('/courts')->group(function () {
     Route::get('/', [CourtController::class, 'index'])->name('courts.index');
@@ -33,7 +33,6 @@ Route::middleware('auth:sanctum')->prefix('/bookings')->group(function () {
     Route::patch('/{id}/reschedule', [BookingController::class, 'reschedule'])->name('bookings.reschedule');
 });
 
-
 Route::middleware('throttle:6,1')->group(function () {
     Route::post('/register', [AuthController::class, 'register'])
         ->name('auth.register');
@@ -51,6 +50,9 @@ Route::middleware('auth:sanctum')->group(function () {
 });
 
 Route::prefix('admin')->middleware(['auth:sanctum', 'can:access-admin-api'])->group(function () {
+    Route::get('/dashboard/summary', [AdminDashboardController::class, 'summary'])
+        ->name('admin.dashboard.summary');
+
     Route::prefix('courts')->group(function () {
         Route::get('/', [CourtController::class, 'adminIndex'])
             ->name('admin.courts.index');
@@ -74,4 +76,3 @@ Route::prefix('admin')->middleware(['auth:sanctum', 'can:access-admin-api'])->gr
             ->name('admin.bookings.index');
     });
 });
-

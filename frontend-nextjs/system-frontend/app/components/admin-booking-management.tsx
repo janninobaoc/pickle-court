@@ -1,28 +1,31 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useAuth } from "@/contexts/auth-context";
 import {
   AdminBookingsApiError,
   getAdminBookings,
+  type AdminBooking,
   type AdminBookingStatus,
   type AdminBookingsResult,
 } from "@/app/lib/admin-bookings-api";
 import { AdminCourtsApiError, getAdminCourts } from "@/app/lib/admin-courts-api";
-import { filterAdminBookings } from "@/app/lib/admin-booking-filters";
+import { AdminDashboardApiError, getAdminDashboardSummary, type AdminBookingsGlobalSummary } from "@/app/lib/admin-dashboard-api";
 import { formatBookingAmount, formatBookingDuration, formatBookingListDate, formatBookingListTime } from "@/app/lib/booking-display";
 import type { ApiCourt } from "@/app/types/court";
+import AdminBookingDetailsDialog, { BookingStatusBadge } from "./admin-booking-details-dialog";
 import StatCard from "./stat-card";
 
 const PER_PAGE = 6;
 
 type StatusFilter = "all" | AdminBookingStatus;
 type PageItem = number | "left-ellipsis" | "right-ellipsis";
-
-const statusBadgeStyles: Record<AdminBookingStatus, string> = {
-  confirmed: "bg-[#e5f5ec] text-[#087443]",
-  pending: "bg-[#fff2d6] text-[#9a5b00]",
-  cancelled: "bg-[#fde9e8] text-[#b42318]",
+type SelectedAdminBooking = { booking: AdminBooking; listing: AdminBookingsResult };
+type InFlightSummaryRequest = {
+  user: unknown;
+  refreshUser: ReturnType<typeof useAuth>["refreshUser"];
+  retry: number;
+  promise: Promise<AdminBookingsGlobalSummary>;
 };
 
 function getPageItems(currentPage: number, lastPage: number): PageItem[] {
@@ -46,14 +49,6 @@ function getCourtErrorMessage(error: unknown) {
     return "You do not have permission to load the court list.";
   }
   return "Court options are unavailable right now.";
-}
-
-function BookingStatusBadge({ status }: { status: AdminBookingStatus }) {
-  return (
-    <span className={`inline-flex min-h-5 items-center rounded-full px-2.5 py-0.5 text-[9px] font-semibold ${statusBadgeStyles[status]}`}>
-      {status.charAt(0).toUpperCase() + status.slice(1)}
-    </span>
-  );
 }
 
 function SummarySkeleton() {
@@ -86,9 +81,36 @@ function TableSkeleton() {
   );
 }
 
+function BookingCardsSkeleton() {
+  return (
+    <div role="status" aria-label="Loading bookings" className="space-y-3 animate-pulse">
+      {Array.from({ length: PER_PAGE }, (_, index) => (
+        <div key={index} aria-hidden="true" className="rounded-lg border border-border p-4">
+          <div className="flex items-center justify-between gap-3">
+            <span className="h-3 w-24 rounded bg-[#e9efeb]" />
+            <span className="h-5 w-16 rounded-full bg-[#e9efeb]" />
+          </div>
+          <div className="mt-4 h-3 w-32 rounded bg-[#e9efeb]" />
+          <div className="mt-2 h-3 w-44 max-w-full rounded bg-[#e9efeb]" />
+          <div className="mt-4 grid grid-cols-2 gap-3">
+            <span className="h-8 rounded bg-[#e9efeb]" />
+            <span className="h-8 rounded bg-[#e9efeb]" />
+            <span className="h-8 rounded bg-[#e9efeb]" />
+            <span className="h-8 rounded bg-[#e9efeb]" />
+          </div>
+        </div>
+      ))}
+      <span className="sr-only">Loading bookings...</span>
+    </div>
+  );
+}
+
 export default function AdminBookingManagement() {
-  const { refreshUser } = useAuth();
+  const { user, refreshUser } = useAuth();
   const [bookingPage, setBookingPage] = useState<AdminBookingsResult | null>(null);
+  const [bookingSummary, setBookingSummary] = useState<AdminBookingsGlobalSummary | null>(null);
+  const [isLoadingSummary, setIsLoadingSummary] = useState(true);
+  const [summaryError, setSummaryError] = useState<string | null>(null);
   const [courts, setCourts] = useState<ApiCourt[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [isLoadingCourts, setIsLoadingCourts] = useState(true);
@@ -96,19 +118,44 @@ export default function AdminBookingManagement() {
   const [courtsError, setCourtsError] = useState<string | null>(null);
   const [currentPage, setCurrentPage] = useState(1);
   const [bookingRetry, setBookingRetry] = useState(0);
+  const [summaryRetry, setSummaryRetry] = useState(0);
   const [courtRetry, setCourtRetry] = useState(0);
   const [search, setSearch] = useState("");
+  const [debouncedSearch, setDebouncedSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
   const [courtFilter, setCourtFilter] = useState("");
   const [fromDate, setFromDate] = useState("");
   const [toDate, setToDate] = useState("");
+  const [selectedBooking, setSelectedBooking] = useState<SelectedAdminBooking | null>(null);
+  const summaryRequestRef = useRef<InFlightSummaryRequest | null>(null);
+  const detailsTriggerRef = useRef<HTMLElement | null>(null);
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    const normalizedSearch = search.trim();
+    if (normalizedSearch === debouncedSearch) return;
+
+    const timeout = setTimeout(() => {
+      setIsLoading(true);
+      setDebouncedSearch(normalizedSearch);
+      setCurrentPage(1);
+    }, 300);
+
+    return () => clearTimeout(timeout);
+  }, [debouncedSearch, search]);
 
   useEffect(() => {
     let cancelled = false;
 
     async function loadBookingPage() {
       try {
-        const result = await getAdminBookings(PER_PAGE, currentPage);
+        const result = await getAdminBookings(PER_PAGE, currentPage, {
+          search: debouncedSearch,
+          status: statusFilter,
+          courtId: courtFilter,
+          fromDate,
+          toDate,
+        });
         if (cancelled) return;
         setBookingPage(result);
         setError(null);
@@ -129,7 +176,54 @@ export default function AdminBookingManagement() {
     return () => {
       cancelled = true;
     };
-  }, [currentPage, bookingRetry, refreshUser]);
+  }, [bookingRetry, courtFilter, currentPage, debouncedSearch, fromDate, refreshUser, statusFilter, toDate]);
+
+  useEffect(() => {
+    let cancelled = false;
+
+    async function loadBookingSummary() {
+      let request = summaryRequestRef.current;
+      if (
+        !request || request.user !== user || request.refreshUser !== refreshUser ||
+        request.retry !== summaryRetry
+      ) {
+        const promise = getAdminDashboardSummary();
+        request = { user, refreshUser, retry: summaryRetry, promise };
+        summaryRequestRef.current = request;
+        void promise.then(
+          () => {
+            if (summaryRequestRef.current === request) summaryRequestRef.current = null;
+          },
+          () => {
+            if (summaryRequestRef.current === request) summaryRequestRef.current = null;
+          },
+        );
+      }
+
+      try {
+        const result = await request.promise;
+        if (cancelled) return;
+        setBookingSummary(result);
+        setSummaryError(null);
+      } catch (loadError) {
+        if (cancelled) return;
+        setSummaryError(loadError instanceof Error
+          ? loadError.message
+          : "Unable to load booking summary. Please try again.");
+        if (loadError instanceof AdminDashboardApiError && loadError.status === 401) {
+          void refreshUser();
+        }
+      } finally {
+        if (!cancelled) setIsLoadingSummary(false);
+      }
+    }
+
+    void loadBookingSummary();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [refreshUser, summaryRetry, user]);
 
   useEffect(() => {
     let cancelled = false;
@@ -159,18 +253,9 @@ export default function AdminBookingManagement() {
     };
   }, [courtRetry, refreshUser]);
 
-  const filteredBookings = useMemo(
-    () => filterAdminBookings(bookingPage?.bookings ?? [], {
-      search,
-      status: statusFilter,
-      courtId: courtFilter,
-      fromDate,
-      toDate,
-    }),
-    [bookingPage, courtFilter, fromDate, search, statusFilter, toDate],
-  );
-
   const filtersActive = Boolean(search.trim() || statusFilter !== "all" || courtFilter || fromDate || toDate);
+  const isSearchPending = search.trim() !== debouncedSearch;
+  const isPageLoading = isLoading || isSearchPending;
 
   function resetPageIfNeeded() {
     if (currentPage !== 1) {
@@ -180,7 +265,9 @@ export default function AdminBookingManagement() {
   }
 
   function resetFilters() {
+    setIsLoading(true);
     setSearch("");
+    setDebouncedSearch("");
     setStatusFilter("all");
     setCourtFilter("");
     setFromDate("");
@@ -194,6 +281,12 @@ export default function AdminBookingManagement() {
     setBookingRetry((count) => count + 1);
   }
 
+  function retrySummary() {
+    setIsLoadingSummary(true);
+    setSummaryError(null);
+    setSummaryRetry((count) => count + 1);
+  }
+
   function retryCourts() {
     setIsLoadingCourts(true);
     setCourtsError(null);
@@ -202,42 +295,72 @@ export default function AdminBookingManagement() {
 
   function changePage(nextPage: number) {
     const lastPage = bookingPage?.lastPage ?? 1;
-    if (nextPage < 1 || nextPage > lastPage || nextPage === currentPage || isLoading) return;
+    if (nextPage < 1 || nextPage > lastPage || nextPage === currentPage || isPageLoading) return;
     setIsLoading(true);
     setCurrentPage(nextPage);
   }
 
   const summaryStats = [
-    { label: "All bookings", value: bookingPage ? String(bookingPage.total) : "—", indicator: { label: "A", tone: "neutral" as const } },
-    { label: "Pending", value: "—", detail: "Count unavailable", indicator: { label: "P", tone: "pending" as const } },
-    { label: "Confirmed", value: "—", detail: "Count unavailable", indicator: { label: "C", tone: "confirmed" as const } },
-    { label: "Cancelled", value: "—", detail: "Count unavailable", indicator: { label: "X", tone: "cancelled" as const } },
+    { label: "All bookings", value: bookingSummary ? String(bookingSummary.total_bookings) : "—", detail: "Across all bookings", indicator: { label: "A", tone: "neutral" as const } },
+    { label: "Pending", value: bookingSummary ? String(bookingSummary.pending_bookings) : "—", detail: "Across all bookings", indicator: { label: "P", tone: "pending" as const } },
+    { label: "Confirmed", value: bookingSummary ? String(bookingSummary.confirmed_bookings) : "—", detail: "Across all bookings", indicator: { label: "C", tone: "confirmed" as const } },
+    { label: "Cancelled", value: bookingSummary ? String(bookingSummary.cancelled_bookings) : "—", detail: "Across all bookings", indicator: { label: "X", tone: "cancelled" as const } },
   ];
 
   const pageItems = getPageItems(bookingPage?.currentPage ?? currentPage, bookingPage?.lastPage ?? 1);
+  const bookings = bookingPage?.bookings ?? [];
+  const currentSelectedBooking = selectedBooking?.listing === bookingPage
+    ? bookingPage?.bookings.find((booking) => booking.id === selectedBooking.booking.id) ?? null
+    : null;
+
+  function openBookingDetails(booking: AdminBookingsResult["bookings"][number], trigger: HTMLButtonElement) {
+    if (!bookingPage) return;
+    detailsTriggerRef.current = trigger;
+    setSelectedBooking({ booking, listing: bookingPage });
+  }
+
+  function handleBookingDetailsClose() {
+    setSelectedBooking(null);
+  }
 
   return (
     <div className="space-y-5 sm:space-y-6">
-      {isLoading && !bookingPage ? (
+      {isLoadingSummary ? (
         <SummarySkeleton />
       ) : (
-        <section aria-label="Booking totals" className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-          {summaryStats.map((stat) => <StatCard key={stat.label} {...stat} />)}
-        </section>
+        <div>
+          <section aria-label="Booking totals" className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+            {summaryStats.map((stat) => <StatCard key={stat.label} {...stat} detail={bookingSummary ? stat.detail : "Unavailable"} />)}
+          </section>
+          {summaryError && (
+            <div role="alert" className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted">
+              <span>{summaryError}</span>
+              <button
+                type="button"
+                onClick={retrySummary}
+                className="min-h-9 rounded-lg px-2 font-semibold text-primary underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+              >
+                Retry summary
+              </button>
+            </div>
+          )}
+        </div>
       )}
 
       <section aria-label="Booking search and filters" className="rounded-xl border border-border bg-white p-3 sm:p-3.5">
         <div className="grid gap-2.5 sm:grid-cols-2 xl:grid-cols-[minmax(13rem,1.8fr)_minmax(9rem,0.9fr)_minmax(9rem,0.9fr)_minmax(14rem,1.6fr)_auto]">
           <label className="relative block min-w-0">
-            <span className="sr-only">Search current page by booking ID, customer, or court</span>
+            <span className="sr-only">Search bookings by ID, customer, or court</span>
             <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted">
               <circle cx="11" cy="11" r="6.5" />
               <path d="m16 16 4 4" />
             </svg>
             <input
+              ref={searchInputRef}
               type="search"
               value={search}
-              onChange={(event) => { setSearch(event.target.value); resetPageIfNeeded(); }}
+              maxLength={100}
+              onChange={(event) => setSearch(event.target.value)}
               placeholder="Search ID, customer, or court"
               className="min-h-10 w-full rounded-lg border border-border bg-white py-2 pl-9 pr-3 text-xs text-foreground outline-none placeholder:text-muted/75 focus-visible:border-primary focus-visible:ring-2 focus-visible:ring-primary/20"
             />
@@ -247,7 +370,7 @@ export default function AdminBookingManagement() {
             <span className="sr-only">Filter by booking status</span>
             <select
               value={statusFilter}
-              onChange={(event) => { setStatusFilter(event.target.value as StatusFilter); resetPageIfNeeded(); }}
+              onChange={(event) => { setIsLoading(true); setStatusFilter(event.target.value as StatusFilter); resetPageIfNeeded(); }}
               className="min-h-10 w-full rounded-lg border border-border bg-[#f8faf7] px-3 text-xs text-foreground outline-none focus-visible:border-primary focus-visible:ring-2 focus-visible:ring-primary/20"
             >
               <option value="all">All statuses</option>
@@ -261,7 +384,7 @@ export default function AdminBookingManagement() {
             <span className="sr-only">Filter by court</span>
             <select
               value={courtFilter}
-              onChange={(event) => { setCourtFilter(event.target.value); resetPageIfNeeded(); }}
+              onChange={(event) => { setIsLoading(true); setCourtFilter(event.target.value); resetPageIfNeeded(); }}
               disabled={isLoadingCourts || Boolean(courtsError)}
               className="min-h-10 w-full rounded-lg border border-border bg-[#f8faf7] px-3 text-xs text-foreground outline-none focus-visible:border-primary focus-visible:ring-2 focus-visible:ring-primary/20 disabled:cursor-not-allowed disabled:opacity-60"
             >
@@ -277,7 +400,7 @@ export default function AdminBookingManagement() {
               <input
                 type="date"
                 value={fromDate}
-                onChange={(event) => { setFromDate(event.target.value); resetPageIfNeeded(); }}
+                onChange={(event) => { setIsLoading(true); setFromDate(event.target.value); resetPageIfNeeded(); }}
                 className="min-h-10 w-full min-w-0 rounded-lg border border-border bg-[#f8faf7] px-2 text-xs text-foreground outline-none focus-visible:border-primary focus-visible:ring-2 focus-visible:ring-primary/20"
               />
             </label>
@@ -287,7 +410,7 @@ export default function AdminBookingManagement() {
                 type="date"
                 min={fromDate || undefined}
                 value={toDate}
-                onChange={(event) => { setToDate(event.target.value); resetPageIfNeeded(); }}
+                onChange={(event) => { setIsLoading(true); setToDate(event.target.value); resetPageIfNeeded(); }}
                 className="min-h-10 w-full min-w-0 rounded-lg border border-border bg-[#f8faf7] px-2 text-xs text-foreground outline-none focus-visible:border-primary focus-visible:ring-2 focus-visible:ring-primary/20"
               />
             </label>
@@ -303,14 +426,17 @@ export default function AdminBookingManagement() {
           </button>
         </div>
         <p className="mt-2 text-[10px] leading-4 text-muted">
-          Search and filters apply to the current API page only; global filtering is not supported by the current endpoint.
+          Search and filters apply across all bookings.
           {courtsError && <span> {courtsError} <button type="button" onClick={retryCourts} className="font-semibold text-primary underline">Retry court list</button></span>}
         </p>
       </section>
 
-      <section aria-label="Bookings table" className="overflow-hidden rounded-xl border border-border bg-white p-3 sm:p-3.5">
-        {isLoading ? (
-          <TableSkeleton />
+      <section aria-label="Bookings" className="overflow-hidden rounded-xl border border-border bg-white p-3 sm:p-3.5">
+        {isPageLoading ? (
+          <>
+            <div className="xl:hidden"><BookingCardsSkeleton /></div>
+            <div className="hidden xl:block"><TableSkeleton /></div>
+          </>
         ) : error ? (
           <div role="alert" className="py-12 text-center">
             <p className="text-sm text-muted">{error}</p>
@@ -324,7 +450,85 @@ export default function AdminBookingManagement() {
           </div>
         ) : (
           <>
-            <div className="max-w-full overflow-x-auto rounded-lg">
+            <ul aria-label="Booking records" className="space-y-3 xl:hidden">
+              {bookings.map((booking) => (
+                <li key={booking.id}>
+                  <article aria-labelledby={`booking-${booking.id}-title`} className="min-w-0 rounded-lg border border-border p-3 sm:p-4">
+                    <header className="flex min-w-0 items-start justify-between gap-3">
+                      <h2 id={`booking-${booking.id}-title`} className="min-w-0 break-words text-sm font-semibold text-primary">
+                        <button
+                          type="button"
+                          aria-label={`View details for booking ${booking.reference}`}
+                          aria-haspopup="dialog"
+                          aria-controls="admin-booking-details-dialog"
+                          onClick={(event) => openBookingDetails(booking, event.currentTarget)}
+                          className="break-words rounded focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+                        >
+                          #{booking.reference}
+                        </button>
+                      </h2>
+                      <BookingStatusBadge status={booking.status} />
+                    </header>
+
+                    <dl className="mt-4 grid min-w-0 gap-3">
+                      <div className="min-w-0">
+                        <dt className="text-[10px] font-medium uppercase tracking-wide text-muted">Customer</dt>
+                        <dd className="mt-1 break-words text-sm font-medium text-foreground">
+                          {booking.user?.name || "Customer unavailable"}
+                        </dd>
+                      </div>
+                      <div className="min-w-0">
+                        <dt className="text-[10px] font-medium uppercase tracking-wide text-muted">Customer email</dt>
+                        <dd className="mt-1 break-words text-xs text-muted">
+                          {booking.user?.email || "Email unavailable"}
+                        </dd>
+                      </div>
+                      <div className="min-w-0">
+                        <dt className="text-[10px] font-medium uppercase tracking-wide text-muted">Court</dt>
+                        <dd className="mt-1 break-words text-sm text-foreground">
+                          {booking.court?.name || "Court unavailable"}
+                        </dd>
+                      </div>
+                    </dl>
+
+                    <dl className="mt-4 grid min-w-0 grid-cols-2 gap-x-3 gap-y-4 border-t border-border pt-3">
+                      <div className="col-span-2 min-w-0">
+                        <dt className="text-[10px] font-medium uppercase tracking-wide text-muted">Booking date</dt>
+                        <dd className="mt-1 break-words text-sm text-foreground">
+                          {formatBookingListDate(booking.booking_date)}
+                        </dd>
+                      </div>
+                      <div className="min-w-0">
+                        <dt className="text-[10px] font-medium uppercase tracking-wide text-muted">Start time</dt>
+                        <dd className="mt-1 break-words text-sm text-foreground">
+                          {formatBookingListTime(booking.start_time)}
+                        </dd>
+                      </div>
+                      <div className="min-w-0">
+                        <dt className="text-[10px] font-medium uppercase tracking-wide text-muted">End time</dt>
+                        <dd className="mt-1 break-words text-sm text-foreground">
+                          {formatBookingListTime(booking.end_time)}
+                        </dd>
+                      </div>
+                      <div className="min-w-0">
+                        <dt className="text-[10px] font-medium uppercase tracking-wide text-muted">Duration</dt>
+                        <dd className="mt-1 break-words text-sm text-foreground">
+                          {formatBookingDuration(booking.start_time, booking.end_time)}
+                        </dd>
+                      </div>
+                      <div className="min-w-0">
+                        <dt className="text-[10px] font-medium uppercase tracking-wide text-muted">Amount</dt>
+                        <dd className="mt-1 break-words text-sm font-semibold text-foreground">
+                          {formatBookingAmount(booking.total_amount)}
+                        </dd>
+                      </div>
+                    </dl>
+                  </article>
+                </li>
+              ))}
+            </ul>
+
+            <div className="hidden max-w-full overflow-x-auto rounded-lg xl:block">
               <table className="w-full min-w-[58rem] table-fixed border-collapse text-left">
                 <caption className="sr-only">Paginated booking records</caption>
                 <colgroup>
@@ -348,9 +552,20 @@ export default function AdminBookingManagement() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-border text-[10px]">
-                  {filteredBookings.map((booking) => (
+                  {bookings.map((booking) => (
                     <tr key={booking.id}>
-                      <td className="whitespace-nowrap px-3 py-3 font-semibold text-primary">#BK-{booking.id}</td>
+                      <td className="whitespace-nowrap px-3 py-3 font-semibold text-primary">
+                        <button
+                          type="button"
+                          aria-label={`View details for booking ${booking.reference}`}
+                          aria-haspopup="dialog"
+                          aria-controls="admin-booking-details-dialog"
+                          onClick={(event) => openBookingDetails(booking, event.currentTarget)}
+                          className="rounded focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+                        >
+                          #{booking.reference}
+                        </button>
+                      </td>
                       <td className="truncate px-3 py-3 font-medium text-foreground" title={booking.user?.name || "Customer unavailable"}>
                         {booking.user?.name || "Customer unavailable"}
                       </td>
@@ -375,10 +590,12 @@ export default function AdminBookingManagement() {
               </table>
             </div>
 
-            {filteredBookings.length === 0 && (
+            {bookings.length === 0 && (
               <div className="py-10 text-center">
                 <p className="text-sm font-medium text-foreground">
-                  {bookingPage?.total === 0 ? "No bookings yet." : filtersActive ? "No bookings on this page match your filters." : "No bookings found on this page."}
+                  {bookingPage?.total === 0
+                    ? filtersActive ? "No bookings match your filters." : "No bookings yet."
+                    : "No bookings found on this page."}
                 </p>
                 {filtersActive && (
                   <button type="button" onClick={resetFilters} className="mt-2 min-h-9 rounded-lg px-3 text-xs font-semibold text-primary hover:bg-primary/5 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary">
@@ -391,15 +608,14 @@ export default function AdminBookingManagement() {
             <div className="mt-3 flex flex-col gap-3 border-t border-border pt-3 sm:flex-row sm:items-center sm:justify-between">
               <div className="text-[10px] text-muted">
                 <p>Showing {bookingPage?.from ?? 0}–{bookingPage?.to ?? 0} of {bookingPage?.total ?? 0} bookings</p>
-                {filtersActive && <p className="mt-1">{filteredBookings.length} matches on this page</p>}
               </div>
-              <nav aria-label="Booking pagination" className="flex items-center gap-1 self-end sm:self-auto">
+              <nav aria-label="Booking pagination" className="flex w-full flex-wrap items-center justify-center gap-1 sm:w-auto sm:justify-end">
                 <button
                   type="button"
                   aria-label="Previous page"
                   onClick={() => changePage((bookingPage?.currentPage ?? currentPage) - 1)}
-                  disabled={isLoading || (bookingPage?.currentPage ?? currentPage) <= 1}
-                  className="grid size-8 place-items-center rounded-lg text-primary hover:bg-primary/5 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-primary disabled:cursor-not-allowed disabled:opacity-40"
+                  disabled={isPageLoading || (bookingPage?.currentPage ?? currentPage) <= 1}
+                  className="grid size-10 place-items-center rounded-lg text-primary hover:bg-primary/5 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-primary disabled:cursor-not-allowed disabled:opacity-40"
                 >
                   ‹
                 </button>
@@ -410,8 +626,8 @@ export default function AdminBookingManagement() {
                     aria-label={`Page ${item}`}
                     aria-current={item === (bookingPage?.currentPage ?? currentPage) ? "page" : undefined}
                     onClick={() => changePage(item)}
-                    disabled={isLoading}
-                    className={`grid size-8 place-items-center rounded-lg text-[10px] focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-primary disabled:cursor-wait ${item === (bookingPage?.currentPage ?? currentPage) ? "bg-[#e6f0e9] font-semibold text-primary" : "text-foreground hover:bg-primary/5"}`}
+                    disabled={isPageLoading}
+                    className={`grid size-10 place-items-center rounded-lg text-[10px] focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-primary disabled:cursor-wait ${item === (bookingPage?.currentPage ?? currentPage) ? "bg-[#e6f0e9] font-semibold text-primary" : "text-foreground hover:bg-primary/5"}`}
                   >
                     {item}
                   </button>
@@ -420,8 +636,8 @@ export default function AdminBookingManagement() {
                   type="button"
                   aria-label="Next page"
                   onClick={() => changePage((bookingPage?.currentPage ?? currentPage) + 1)}
-                  disabled={isLoading || (bookingPage?.currentPage ?? currentPage) >= (bookingPage?.lastPage ?? 1)}
-                  className="grid size-8 place-items-center rounded-lg text-primary hover:bg-primary/5 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-primary disabled:cursor-not-allowed disabled:opacity-40"
+                  disabled={isPageLoading || (bookingPage?.currentPage ?? currentPage) >= (bookingPage?.lastPage ?? 1)}
+                  className="grid size-10 place-items-center rounded-lg text-primary hover:bg-primary/5 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-primary disabled:cursor-not-allowed disabled:opacity-40"
                 >
                   ›
                 </button>
@@ -430,6 +646,13 @@ export default function AdminBookingManagement() {
           </>
         )}
       </section>
+      <AdminBookingDetailsDialog
+        open={currentSelectedBooking !== null}
+        booking={currentSelectedBooking}
+        returnFocusRef={detailsTriggerRef}
+        fallbackFocusRef={searchInputRef}
+        onRequestClose={handleBookingDetailsClose}
+      />
     </div>
   );
 }

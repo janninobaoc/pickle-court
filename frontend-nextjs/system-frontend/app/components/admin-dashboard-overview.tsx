@@ -4,29 +4,12 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useAuth } from "@/contexts/auth-context";
 import {
-  AdminBookingsApiError,
-  getAdminBookings,
-  type AdminBooking,
-} from "@/app/lib/admin-bookings-api";
-import { AdminCourtsApiError, getAdminCourts } from "@/app/lib/admin-courts-api";
+  AdminDashboardApiError,
+  getAdminDashboardSummary,
+  type AdminDashboardSummary,
+} from "../lib/admin-dashboard-api";
 import RecentBookingsTable from "./recent-bookings-table";
 import StatCard from "./stat-card";
-
-function getCourtsErrorMessage(error: unknown) {
-  if (error instanceof AdminCourtsApiError && error.status === 401) {
-    return "Your authentication could not be verified. Please sign in again.";
-  }
-  if (error instanceof AdminCourtsApiError && error.status === 403) {
-    return "You do not have permission to view court totals.";
-  }
-  return "Unable to load the court total. Please try again.";
-}
-
-function getBookingsErrorMessage(error: unknown) {
-  return error instanceof AdminBookingsApiError
-    ? error.message
-    : "Unable to load recent bookings. Please try again.";
-}
 
 function QuickActionIcon({ kind }: { kind: "bookings" | "courts" | "customers" }) {
   const iconPaths = {
@@ -43,57 +26,39 @@ function QuickActionIcon({ kind }: { kind: "bookings" | "courts" | "customers" }
 }
 
 const quickActions = [
-  { title: "Manage bookings", description: "Review and update reservations", href: "/admin/bookings", icon: "bookings" },
+  { title: "Manage bookings", description: "Browse reservation records and statuses", href: "/admin/bookings", icon: "bookings" },
   { title: "Manage courts", description: "Edit court details and availability", href: "/admin/courts", icon: "courts" },
-  { title: "View customers", description: "Browse customer accounts", href: "/admin/customers", icon: "customers" },
+  { title: "View customers", description: "Customer directory is not available yet", href: "/admin/customers", icon: "customers" },
 ] as const;
 
 export default function AdminDashboardOverview() {
   const { refreshUser } = useAuth();
-  const [totalCourts, setTotalCourts] = useState<number | null>(null);
-  const [totalBookings, setTotalBookings] = useState<number | null>(null);
-  const [bookings, setBookings] = useState<AdminBooking[]>([]);
+  const [summary, setSummary] = useState<AdminDashboardSummary | null>(null);
   const [isLoading, setIsLoading] = useState(true);
-  const [courtsError, setCourtsError] = useState<string | null>(null);
-  const [bookingsError, setBookingsError] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
   const [retryCount, setRetryCount] = useState(0);
 
   useEffect(() => {
     let cancelled = false;
 
     async function loadDashboard() {
-      const [courtsResult, bookingsResult] = await Promise.allSettled([
-        getAdminCourts(),
-        getAdminBookings(5),
-      ]);
-
-      if (cancelled) return;
-
-      const authenticationFailed = [courtsResult, bookingsResult].some(
-        (result) => result.status === "rejected" &&
-          ((result.reason instanceof AdminCourtsApiError || result.reason instanceof AdminBookingsApiError) && result.reason.status === 401),
-      );
-      if (authenticationFailed) void refreshUser();
-
-      if (courtsResult.status === "fulfilled") {
-        setTotalCourts(courtsResult.value.length);
-        setCourtsError(null);
-      } else {
-        setTotalCourts(null);
-        setCourtsError(getCourtsErrorMessage(courtsResult.reason));
+      try {
+        const result = await getAdminDashboardSummary();
+        if (cancelled) return;
+        setSummary(result);
+        setError(null);
+      } catch (loadError) {
+        if (cancelled) return;
+        setSummary(null);
+        setError(loadError instanceof AdminDashboardApiError
+          ? loadError.message
+          : "Unable to load the dashboard summary. Please try again.");
+        if (loadError instanceof AdminDashboardApiError && loadError.status === 401) {
+          void refreshUser();
+        }
+      } finally {
+        if (!cancelled) setIsLoading(false);
       }
-
-      if (bookingsResult.status === "fulfilled") {
-        setBookings(bookingsResult.value.bookings);
-        setTotalBookings(bookingsResult.value.total);
-        setBookingsError(null);
-      } else {
-        setBookings([]);
-        setTotalBookings(null);
-        setBookingsError(getBookingsErrorMessage(bookingsResult.reason));
-      }
-
-      setIsLoading(false);
     }
 
     void loadDashboard();
@@ -105,24 +70,32 @@ export default function AdminDashboardOverview() {
 
   function retryDashboardLoad() {
     setIsLoading(true);
-    setCourtsError(null);
-    setBookingsError(null);
+    setSummary(null);
+    setError(null);
     setRetryCount((count) => count + 1);
   }
 
   const stats = [
     {
-      label: "Total Courts",
-      value: totalCourts === null ? "—" : String(totalCourts).padStart(2, "0"),
-      detail: isLoading && totalCourts === null ? "Loading courts..." : courtsError ? "Unavailable" : "All courts in your facility",
+      label: "Total Bookings",
+      value: summary ? String(summary.total_bookings) : "—",
+      detail: isLoading ? "Loading dashboard summary..." : error ? "Unavailable" : "Across the platform",
     },
     {
-      label: "Total Bookings",
-      value: totalBookings === null ? "—" : String(totalBookings),
-      detail: isLoading && totalBookings === null ? "Loading bookings..." : bookingsError ? "Unavailable" : "Across all booking dates",
+      label: "Pending Bookings",
+      value: summary ? String(summary.pending_bookings) : "—",
+      detail: isLoading ? "Loading dashboard summary..." : error ? "Unavailable" : "Awaiting scheduled status progression",
     },
-    { label: "Pending Bookings", value: "—", detail: "Awaiting data" },
-    { label: "Estimated Revenue", value: "—", detail: "Revenue summary unavailable" },
+    {
+      label: "Today's Bookings",
+      value: summary ? String(summary.today_bookings) : "—",
+      detail: isLoading ? "Loading dashboard summary..." : error ? "Unavailable" : "Scheduled for today",
+    },
+    {
+      label: "Court Availability",
+      value: summary ? `${summary.available_courts} / ${summary.total_courts} courts` : "—",
+      detail: isLoading ? "Loading dashboard summary..." : error ? "Unavailable" : "Currently available",
+    },
   ];
 
   return (
@@ -139,25 +112,13 @@ export default function AdminDashboardOverview() {
         <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
           {stats.map((stat) => <StatCard key={stat.label} {...stat} />)}
         </div>
-        {courtsError && (
-          <div role="alert" className="mt-3 flex flex-wrap items-center justify-between gap-2 text-xs text-muted">
-            <span>{courtsError}</span>
-            <button
-              type="button"
-              onClick={retryDashboardLoad}
-              className="min-h-8 rounded-lg px-2 font-semibold text-primary hover:bg-primary/5 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
-            >
-              Retry
-            </button>
-          </div>
-        )}
       </section>
 
       <div className="grid items-stretch gap-4 xl:grid-cols-[minmax(0,2.25fr)_minmax(15rem,1fr)]">
         <RecentBookingsTable
-          bookings={bookings}
+          bookings={summary?.recent_bookings ?? []}
           isLoading={isLoading}
-          error={bookingsError}
+          error={error}
           onRetry={retryDashboardLoad}
         />
 

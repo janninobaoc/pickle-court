@@ -1,14 +1,14 @@
-import type { AdminBooking } from "@/app/lib/admin-bookings-api";
-import { formatBookingListDate, formatBookingListTime } from "@/app/lib/booking-display";
+import type { AdminDashboardRecentBooking } from "@/app/lib/admin-dashboard-api";
+import { formatBookingListDate, formatBookingListTime } from "../lib/booking-display";
 
 type RecentBookingsTableProps = {
-  bookings: AdminBooking[];
+  bookings: AdminDashboardRecentBooking[];
   isLoading: boolean;
   error: string | null;
   onRetry: () => void;
 };
 
-const statusStyles: Record<AdminBooking["status"], string> = {
+const statusStyles: Record<AdminDashboardRecentBooking["status"], string> = {
   confirmed: "bg-[#e5f5ec] text-[#087443]",
   pending: "bg-[#fff2d6] text-[#9a5b00]",
   cancelled: "bg-[#fde9e8] text-[#b42318]",
@@ -21,10 +21,10 @@ export default function RecentBookingsTable({
   onRetry,
 }: RecentBookingsTableProps) {
   return (
-    <section aria-labelledby="recent-bookings-title" className="min-w-0 overflow-hidden rounded-xl border border-border bg-white p-3.5 sm:p-4">
+    <section aria-labelledby="latest-bookings-title" className="min-w-0 overflow-hidden rounded-xl border border-border bg-white p-3.5 sm:p-4">
       <div className="mb-3">
-        <h2 id="recent-bookings-title" className="text-sm font-semibold text-foreground">Recent bookings</h2>
-        <p className="mt-1 text-[10px] text-muted">Latest reservations across your courts</p>
+        <h2 id="latest-bookings-title" className="text-sm font-semibold text-foreground">Latest bookings</h2>
+        <p className="mt-1 text-[10px] text-muted">Most recently created reservations</p>
       </div>
       {isLoading ? (
         <p role="status" className="rounded-lg bg-[#f1f4f1] px-3 py-8 text-center text-xs text-muted">
@@ -48,7 +48,7 @@ export default function RecentBookingsTable({
       ) : (
         <div className="max-w-full overflow-x-auto rounded-lg">
           <table className="w-full min-w-[37rem] border-collapse text-left">
-            <caption className="sr-only">The five most recent bookings</caption>
+            <caption className="sr-only">The five latest-created bookings</caption>
             <thead className="bg-[#f1f4f1] text-[9px] uppercase tracking-wide text-muted">
               <tr>
                 <th scope="col" className="rounded-l-lg px-3 py-2.5 font-medium">Booking</th>

@@ -3,15 +3,38 @@ import { getApiBaseUrl } from "./api-config";
 
 export type AdminBookingStatus = "pending" | "confirmed" | "cancelled";
 
+export type AdminBookingsQuery = {
+  search?: string;
+  status?: AdminBookingStatus | "all";
+  courtId?: string | number;
+  fromDate?: string;
+  toDate?: string;
+};
+
 export type AdminBooking = {
   id: number;
+  reference: string;
   booking_date: string;
   start_time: string;
   end_time: string;
   total_amount: string;
   status: AdminBookingStatus;
-  user: { name: string; email: string | null } | null;
-  court: { id: number; name: string } | null;
+  created_at: string | null;
+  updated_at: string | null;
+  user: { id: number; name: string; email: string | null } | null;
+  court: {
+    id: number;
+    name: string;
+    type: string;
+    description: string | null;
+    hourly_rate: string | number;
+    status: string;
+    location: string | null;
+    amenities: string[] | null;
+    opening_time: string | null;
+    closing_time: string | null;
+    operating_days: string[] | null;
+  } | null;
 };
 
 export type AdminBookingsResult = {
@@ -35,18 +58,54 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
+function parseNullableString(value: unknown): string | null {
+  return typeof value === "string" ? value : null;
+}
+
+function parseNullableStringArray(value: unknown): string[] | null {
+  if (value === null || value === undefined) return null;
+  if (!Array.isArray(value)) return null;
+
+  const parsed: string[] = [];
+  for (const item of value) {
+    if (typeof item !== "string") return null;
+    parsed.push(item);
+  }
+  return parsed;
+}
+
 function parseRelatedUser(value: unknown): AdminBooking["user"] {
-  if (!isRecord(value) || typeof value.name !== "string") return null;
+  if (
+    !isRecord(value) || typeof value.id !== "number" || !Number.isSafeInteger(value.id) || value.id <= 0 ||
+    typeof value.name !== "string"
+  ) return null;
   return {
+    id: value.id,
     name: value.name,
-    email: typeof value.email === "string" ? value.email : null,
+    email: parseNullableString(value.email),
   };
 }
 
 function parseRelatedCourt(value: unknown): AdminBooking["court"] {
-  return isRecord(value) && Number.isSafeInteger(value.id) && typeof value.name === "string"
-    ? { id: value.id as number, name: value.name }
-    : null;
+  if (
+    !isRecord(value) || typeof value.id !== "number" || !Number.isSafeInteger(value.id) || value.id <= 0 || typeof value.name !== "string" ||
+    typeof value.type !== "string" || typeof value.status !== "string" ||
+    (typeof value.hourly_rate !== "string" && typeof value.hourly_rate !== "number")
+  ) return null;
+
+  return {
+    id: value.id,
+    name: value.name,
+    type: value.type,
+    description: parseNullableString(value.description),
+    hourly_rate: value.hourly_rate,
+    status: value.status,
+    location: parseNullableString(value.location),
+    amenities: parseNullableStringArray(value.amenities),
+    opening_time: parseNullableString(value.opening_time),
+    closing_time: parseNullableString(value.closing_time),
+    operating_days: parseNullableStringArray(value.operating_days),
+  };
 }
 
 function parseAdminBooking(value: unknown): AdminBooking {
@@ -62,18 +121,23 @@ function parseAdminBooking(value: unknown): AdminBooking {
   if (
     typeof value.id !== "number" || !Number.isSafeInteger(value.id) || value.id <= 0 ||
     !validDate || !validTime(value.start_time) || !validTime(value.end_time) ||
-    !validAmount || !validStatus
+    !validAmount || !validStatus ||
+    (value.created_at !== null && typeof value.created_at !== "string") ||
+    (value.updated_at !== null && typeof value.updated_at !== "string")
   ) {
     throw new AdminBookingsApiError("The booking list response was invalid.", 500);
   }
 
   return {
     id: value.id,
+    reference: `BK-${value.id}`,
     booking_date: value.booking_date as string,
     start_time: value.start_time as string,
     end_time: value.end_time as string,
     total_amount: value.total_amount as string,
     status: value.status as AdminBookingStatus,
+    created_at: value.created_at,
+    updated_at: value.updated_at,
     user: parseRelatedUser(value.user),
     court: parseRelatedCourt(value.court),
   };
@@ -85,10 +149,28 @@ function getFailureMessage(status: number) {
   return "Unable to load recent bookings. Please try again.";
 }
 
-export async function getAdminBookings(perPage = 5, pageNumber = 1): Promise<AdminBookingsResult> {
+export async function getAdminBookings(
+  perPage = 5,
+  pageNumber = 1,
+  filters: AdminBookingsQuery = {},
+): Promise<AdminBookingsResult> {
   if (!Number.isSafeInteger(perPage) || perPage < 1 || perPage > 100 || !Number.isSafeInteger(pageNumber) || pageNumber < 1) {
     throw new AdminBookingsApiError("The requested booking page size is invalid.", 422);
   }
+
+  const query = new URLSearchParams({
+    per_page: String(perPage),
+    page: String(pageNumber),
+  });
+  const search = filters.search?.trim();
+
+  if (search) query.set("search", search);
+  if (filters.status && filters.status !== "all") query.set("status", filters.status);
+  if (filters.courtId !== undefined && String(filters.courtId).trim()) {
+    query.set("court_id", String(filters.courtId).trim());
+  }
+  if (filters.fromDate) query.set("from_date", filters.fromDate);
+  if (filters.toDate) query.set("to_date", filters.toDate);
 
   const headers = new Headers({ Accept: "application/json" });
   const token = getAuthToken();
@@ -96,7 +178,7 @@ export async function getAdminBookings(perPage = 5, pageNumber = 1): Promise<Adm
 
   try {
     const response = await fetch(
-      `${getApiBaseUrl()}/admin/bookings?per_page=${perPage}&page=${pageNumber}`,
+      `${getApiBaseUrl()}/admin/bookings?${query.toString()}`,
       { method: "GET", cache: "no-store", credentials: "omit", headers },
     );
     const body: unknown = await response.json().catch(() => null);

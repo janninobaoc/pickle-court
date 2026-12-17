@@ -41,14 +41,34 @@ class BookingController extends Controller
 
     public function adminIndex(Request $request)
     {
-        $validated = $request->validate([
+        $rules = [
+            'page' => ['sometimes', 'integer', 'min:1'],
             'per_page' => ['sometimes', 'integer', 'min:1', 'max:100'],
-        ]);
+            'search' => ['sometimes', 'nullable', 'string', 'max:100'],
+            'status' => ['sometimes', 'nullable', 'in:pending,confirmed,cancelled'],
+            'court_id' => ['sometimes', 'nullable', 'integer', 'min:1'],
+            'from_date' => ['sometimes', 'nullable', 'date_format:Y-m-d'],
+            'to_date' => ['sometimes', 'nullable', 'date_format:Y-m-d'],
+        ];
+
+        if ($request->filled('from_date') && $request->filled('to_date')) {
+            $rules['to_date'][] = 'after_or_equal:from_date';
+        }
+
+        $validated = $request->validate($rules);
 
         $perPage = (int) ($validated['per_page'] ?? 15);
+        $page = (int) ($validated['page'] ?? 1);
+        $filters = array_filter([
+            'search' => trim((string) ($validated['search'] ?? '')),
+            'status' => $validated['status'] ?? null,
+            'court_id' => isset($validated['court_id']) ? (int) $validated['court_id'] : null,
+            'from_date' => $validated['from_date'] ?? null,
+            'to_date' => $validated['to_date'] ?? null,
+        ], static fn ($value) => $value !== null && $value !== '');
 
         try {
-            $bookings = $this->bookingService->getAllBookings($perPage);
+            $bookings = $this->bookingService->getAllBookings($perPage, $filters, $page);
 
             return response()->json([
                 'status' => Response::HTTP_OK,
